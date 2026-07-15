@@ -24,13 +24,11 @@ fn default_mode_instructions_replace_mode_names_placeholder() {
     assert!(!default_instructions.contains("{{KNOWN_MODE_NAMES}}"));
 
     let known_mode_names = format_mode_names(&TUI_VISIBLE_COLLABORATION_MODES);
-    let expected_snippet = format!("Known mode names are {known_mode_names}.");
+    let expected_snippet = format!("Known modes: {known_mode_names}.");
     assert!(default_instructions.contains(&expected_snippet));
 
-    assert!(default_instructions.contains(
-        "Use the `request_user_input` tool only when it is listed in the available tools"
-    ));
     assert!(
-        default_instructions.contains("ask the user directly with a concise plain-text question")
+        default_instructions.contains("use `request_user_input` only when that tool is available")
     );
+    assert!(default_instructions.contains("Ask a concise question only when required"));
 }

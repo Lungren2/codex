@@ -1,8 +1,7 @@
 use super::ContextualUserFragment;
 use codex_tools::DiscoverableTool;
 
-const RECOMMENDED_PLUGINS_INTRO: &str =
-    "Here is a list of plugins that are available but not installed.";
+const RECOMMENDED_PLUGINS_INTRO: &str = "Installable plugin IDs:";
 const MAX_RECOMMENDED_PLUGINS: usize = 50;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +26,7 @@ impl RecommendedPluginsInstructions {
 
 impl ContextualUserFragment for RecommendedPluginsInstructions {
     fn role(&self) -> &'static str {
-        "user"
+        "developer"
     }
 
     fn markers(&self) -> (&'static str, &'static str) {

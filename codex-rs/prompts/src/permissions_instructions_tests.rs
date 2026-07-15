@@ -14,17 +14,17 @@ use std::path::PathBuf;
 fn renders_sandbox_mode_text() {
     assert_eq!(
         sandbox_text(SandboxMode::WorkspaceWrite, NetworkAccess::Restricted),
-        "Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: The sandbox permits reading files, and editing files in `cwd` and `writable_roots`. Editing files in other directories requires approval. Network access is restricted."
+        "`sandbox_mode` is `workspace-write`: reads and writes in `cwd`/`writable_roots` are allowed; other writes require approval when escalation is available. Network access is restricted."
     );
 
     assert_eq!(
         sandbox_text(SandboxMode::ReadOnly, NetworkAccess::Restricted),
-        "Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is restricted."
+        "`sandbox_mode` is `read-only`: the sandbox permits reads only. Network access is restricted."
     );
 
     assert_eq!(
         sandbox_text(SandboxMode::DangerFullAccess, NetworkAccess::Enabled),
-        "Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`: No filesystem sandboxing - all commands are permitted. Network access is enabled."
+        "`sandbox_mode` is `danger-full-access`: filesystem access is unrestricted. Network access is enabled."
     );
 }
 
@@ -50,7 +50,7 @@ fn builds_permissions_with_network_access_override() {
         "expected network access to be enabled in message"
     );
     assert!(
-        text.contains("How to request escalation"),
+        text.contains("`approval_policy` is `on-request`"),
         "expected approval guidance to be included"
     );
 }
@@ -125,8 +125,7 @@ fn builds_permissions_from_profile_with_denied_reads() {
         /*request_permissions_tool_enabled*/ false,
     );
     let text = instructions.body();
-    assert!(text.contains("## Denied filesystem reads"));
-    assert!(text.contains("Do not request escalation or additional permissions"));
+    assert!(text.contains("Reads denied by policy (not approvable)"));
     assert!(text.contains(denied_root.to_string_lossy().as_ref()));
     assert!(text.contains(&format!("glob `{}`", denied_glob.to_string_lossy())));
 }
@@ -153,7 +152,7 @@ fn includes_request_rule_instructions_for_on_request() {
 
     let text = instructions.body();
     assert!(text.contains("prefix_rule"));
-    assert!(text.contains("Approved command prefixes"));
+    assert!(text.contains("Approved `prefix_rule`s"));
     assert!(text.contains(r#"["git", "pull"]"#));
 }
 
@@ -175,7 +174,7 @@ fn includes_request_permissions_tool_instructions_for_unless_trusted_when_enable
 
     let text = instructions.body();
     assert!(text.contains("`approval_policy` is `unless-trusted`"));
-    assert!(text.contains("# request_permissions Tool"));
+    assert!(text.contains("`request_permissions` is available"));
 }
 
 #[test]
@@ -216,8 +215,7 @@ fn includes_request_permissions_tool_instructions_for_on_request_when_tool_is_en
     );
 
     let text = instructions.body();
-    assert!(text.contains("# request_permissions Tool"));
-    assert!(text.contains("The built-in `request_permissions` tool is available in this session."));
+    assert!(text.contains("`request_permissions` is available"));
 }
 
 #[test]
@@ -238,7 +236,7 @@ fn on_request_includes_tool_guidance_alongside_inline_permission_guidance_when_b
 
     let text = instructions.body();
     assert!(text.contains("with_additional_permissions"));
-    assert!(text.contains("# request_permissions Tool"));
+    assert!(text.contains("`request_permissions` is available"));
 }
 
 #[test]
@@ -304,9 +302,9 @@ fn empty_catalog_approval_message_suppresses_legacy_approval_section() {
     assert!(text.contains("`sandbox_mode` is `workspace-write`"));
     assert!(text.contains("Network access is restricted."));
     assert!(text.contains(writable_root.to_string_lossy().as_ref()));
-    assert!(!text.contains("How to request escalation"));
-    assert!(!text.contains("request_permissions Tool"));
-    assert!(!text.contains("Approved command prefixes"));
+    assert!(!text.contains("`approval_policy` is `on-request`"));
+    assert!(!text.contains("`request_permissions` is available"));
+    assert!(!text.contains("Approved `prefix_rule`s"));
 }
 
 #[test]
@@ -333,7 +331,7 @@ fn missing_catalog_key_and_non_on_request_policy_use_legacy_approval_text() {
         /*request_permissions_tool_enabled*/ false,
     );
 
-    assert!(on_request.contains("How to request escalation"));
+    assert!(on_request.contains("`approval_policy` is `on-request`"));
     assert_eq!(never, APPROVAL_POLICY_NEVER);
 }
 
@@ -368,6 +366,50 @@ fn auto_review_approvals_omit_auto_review_specific_guidance_when_approval_is_nev
     assert!(!text.contains("`approvals_reviewer` is `guardian_subagent`"));
 }
 
+#[test]
+fn built_in_permissions_guidance_is_compact() {
+    let mut exec_policy = Policy::empty();
+    exec_policy
+        .add_prefix_rule(&["git".to_string(), "pull".to_string()], Decision::Allow)
+        .expect("add rule");
+    let policies = [
+        AskForApproval::Never,
+        AskForApproval::UnlessTrusted,
+        AskForApproval::OnRequest,
+        AskForApproval::Granular(GranularApprovalConfig {
+            sandbox_approval: true,
+            rules: false,
+            skill_approval: true,
+            request_permissions: true,
+            mcp_elicitations: false,
+        }),
+    ];
+
+    for approval_policy in policies {
+        let instructions = PermissionsInstructions::from_permissions_with_network(
+            SandboxMode::WorkspaceWrite,
+            NetworkAccess::Restricted,
+            PermissionsPromptConfig {
+                approval_policy,
+                approvals_reviewer: ApprovalsReviewer::AutoReview,
+                approval_messages: None,
+                exec_policy: &exec_policy,
+                exec_permission_approvals_enabled: true,
+                request_permissions_tool_enabled: true,
+            },
+            /*writable_roots*/ None,
+        );
+        let text = instructions.body();
+        assert!(
+            text.len() < 1_000,
+            "permissions guidance was {} bytes",
+            text.len()
+        );
+        assert!(!text.contains("##"));
+        assert!(!text.contains("Example"));
+    }
+}
+
 fn granular_categories_section(title: &str, categories: &[&str]) -> String {
     format!("{title}\n{}", categories.join("\n"))
 }
@@ -381,13 +423,13 @@ fn granular_prompt_expected(
     let mut sections = vec![granular_prompt_intro_text().to_string()];
     if !prompted_categories.is_empty() {
         sections.push(granular_categories_section(
-            "These approval categories may still prompt the user when needed:",
+            "May prompt:",
             prompted_categories,
         ));
     }
     if !rejected_categories.is_empty() {
         sections.push(granular_categories_section(
-            "These approval categories are automatically rejected instead of prompting the user:",
+            "Automatically rejected:",
             rejected_categories,
         ));
     }
@@ -421,12 +463,9 @@ fn granular_policy_lists_prompted_and_rejected_categories_separately() {
         text,
         [
             granular_prompt_intro_text().to_string(),
+            granular_categories_section("May prompt:", &["- `rules`"],),
             granular_categories_section(
-                "These approval categories may still prompt the user when needed:",
-                &["- `rules`"],
-            ),
-            granular_categories_section(
-                "These approval categories are automatically rejected instead of prompting the user:",
+                "Automatically rejected:",
                 &[
                     "- `sandbox_approval`",
                     "- `skill_approval`",
@@ -520,7 +559,7 @@ fn granular_policy_includes_request_permissions_tool_only_when_that_prompt_can_s
         /*exec_permission_approvals_enabled*/ true,
         /*request_permissions_tool_enabled*/ true,
     );
-    assert!(allowed.contains("# request_permissions Tool"));
+    assert!(allowed.contains("`request_permissions` is available"));
 
     let rejected = approval_text(
         AskForApproval::Granular(GranularApprovalConfig {
@@ -536,7 +575,7 @@ fn granular_policy_includes_request_permissions_tool_only_when_that_prompt_can_s
         /*exec_permission_approvals_enabled*/ true,
         /*request_permissions_tool_enabled*/ true,
     );
-    assert!(!rejected.contains("# request_permissions Tool"));
+    assert!(!rejected.contains("`request_permissions` is available"));
 }
 
 #[test]
@@ -557,5 +596,5 @@ fn granular_policy_lists_request_permissions_category_without_tool_section_when_
     );
 
     assert!(!text.contains("- `request_permissions`"));
-    assert!(!text.contains("# request_permissions Tool"));
+    assert!(!text.contains("`request_permissions` is available"));
 }

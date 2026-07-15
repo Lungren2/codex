@@ -388,9 +388,11 @@ async fn endpoint_mode_injects_candidates_hides_list_and_rejects_invented_ids() 
     let requests = mock.requests();
     assert_eq!(requests.len(), 2);
     let contextual_user_message = requests[0].message_input_texts("user").join("\n");
-    assert!(contextual_user_message.contains("<recommended_plugins>"));
-    assert!(contextual_user_message.contains("github@openai-curated-remote"));
-    assert!(contextual_user_message.contains("google-calendar@openai-curated-remote"));
+    assert!(!contextual_user_message.contains("<recommended_plugins>"));
+    let developer_message = requests[0].message_input_texts("developer").join("\n");
+    assert!(developer_message.contains("<recommended_plugins>"));
+    assert!(developer_message.contains("github@openai-curated-remote"));
+    assert!(developer_message.contains("google-calendar@openai-curated-remote"));
     let body = requests[0].body_json();
     let tools = tool_names(&body);
     assert!(

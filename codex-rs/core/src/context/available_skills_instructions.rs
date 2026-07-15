@@ -1,4 +1,5 @@
 use codex_core_skills::AvailableSkills;
+use codex_core_skills::MINIMAL_SKILLS_USAGE_INSTRUCTIONS;
 use codex_core_skills::SKILLS_HOW_TO_USE_WITH_ABSOLUTE_PATHS;
 use codex_core_skills::SKILLS_HOW_TO_USE_WITH_ALIASES;
 use codex_core_skills::render_available_skills_body;
@@ -36,6 +37,8 @@ impl AvailableSkillsInstructions {
                 SKILLS_HOW_TO_USE_WITH_ALIASES
             };
             skill_lines.push(instructions.to_string());
+        } else {
+            skill_lines.push(MINIMAL_SKILLS_USAGE_INSTRUCTIONS.to_string());
         }
         Self {
             skill_root_lines: available_skills.skill_root_lines.clone(),

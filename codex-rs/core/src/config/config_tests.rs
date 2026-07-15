@@ -10502,17 +10502,23 @@ max_concurrent_threads_per_session = 17
     .expect("multi-agent v2 config should parse");
 
     let config = resolve_multi_agent_v2_config(&config_toml);
-    let concurrency_guidance = "There are 17 available concurrency slots, meaning that up to 17 agents can be active at once, including you.";
+    let concurrency_guidance = "Concurrency limit: 17 active agents including you.";
     let expected_suffix =
         format!("{DEFAULT_MULTI_AGENT_V2_SHARED_USAGE_HINT_TEXT}\n{concurrency_guidance}");
-    assert!(
-        [
-            config.root_agent_usage_hint_text,
-            config.subagent_usage_hint_text,
-        ]
-        .into_iter()
-        .all(|hint| hint.is_some_and(|hint| hint.contains(expected_suffix.as_str())))
-    );
+    for hint in [
+        config.root_agent_usage_hint_text,
+        config.subagent_usage_hint_text,
+    ] {
+        let hint = hint.expect("default usage hint");
+        assert!(hint.contains(expected_suffix.as_str()));
+        assert!(
+            hint.len() < 600,
+            "default usage hint was {} bytes",
+            hint.len()
+        );
+        assert!(!hint.contains("Message Type:"));
+        assert!(!hint.contains("spawn_agent` to create"));
+    }
 }
 
 #[test]

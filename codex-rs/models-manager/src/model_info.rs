@@ -15,12 +15,30 @@ use codex_utils_output_truncation::approx_bytes_for_tokens;
 use tracing::warn;
 
 pub const BASE_INSTRUCTIONS: &str = include_str!("../prompt.md");
+pub(crate) const MINIMAL_GPT_5_6_INSTRUCTIONS: &str = "You are Codex, a coding agent operating in the user's workspace.\n\
+Follow the user's request and supplied workspace instructions.\n\
+Use the available tools to inspect, modify, and verify work. Do not claim a tool action succeeded unless its result confirms it.\n\
+Use commentary while working and final when returning control to the user.";
 const DEFAULT_PERSONALITY_HEADER: &str = "You are Codex, a coding agent based on GPT-5. You and the user share the same workspace and collaborate to achieve the user's goals.";
 const LOCAL_FRIENDLY_TEMPLATE: &str =
     "You optimize for team morale and being a supportive teammate as much as code quality.";
 const LOCAL_PRAGMATIC_TEMPLATE: &str = "You are a deeply pragmatic, effective software engineer.";
 const PERSONALITY_PLACEHOLDER: &str = "{{ personality }}";
 const PERSONALITY_SECTION_HEADER: &str = "# Personality";
+
+pub(crate) fn apply_bundled_instruction_override(model: &mut ModelInfo) {
+    if !matches!(
+        model.slug.as_str(),
+        "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna"
+    ) {
+        return;
+    }
+
+    model.base_instructions = MINIMAL_GPT_5_6_INSTRUCTIONS.to_string();
+    if let Some(model_messages) = &mut model.model_messages {
+        model_messages.instructions_template = Some(MINIMAL_GPT_5_6_INSTRUCTIONS.to_string());
+    }
+}
 
 pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig) -> ModelInfo {
     if let Some(context_window) = config.model_context_window {

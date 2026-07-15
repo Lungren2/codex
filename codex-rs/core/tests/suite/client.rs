@@ -1741,8 +1741,7 @@ async fn includes_apps_guidance_as_developer_message_for_chatgpt_auth() {
     wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
     let request = resp_mock.single_request();
-    let apps_snippet =
-        "Apps (Connectors) can be explicitly triggered in user messages in the format";
+    let apps_snippet = "Apps expose MCP tools through";
 
     assert!(
         message_input_text_contains(&request, "developer", apps_snippet),
@@ -1804,8 +1803,7 @@ async fn omits_apps_guidance_for_api_key_auth_even_when_feature_enabled() {
     wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
     let request = resp_mock.single_request();
-    let apps_snippet =
-        "Apps (Connectors) can be explicitly triggered in user messages in the format";
+    let apps_snippet = "Apps expose MCP tools through";
 
     assert!(
         !message_input_text_contains(&request, "developer", apps_snippet)
@@ -2905,6 +2903,80 @@ async fn configured_verbosity_is_sent() -> anyhow::Result<()> {
     );
 
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gpt_5_6_request_uses_minimal_base_and_preserves_user_context() {
+    skip_if_no_network!();
+    let server = MockServer::start().await;
+
+    let resp_mock = mount_sse_once(
+        &server,
+        sse(vec![ev_response_created("resp1"), ev_completed("resp1")]),
+    )
+    .await;
+    let mut builder = test_codex()
+        .with_model("gpt-5.6-sol")
+        .with_auth(CodexAuth::from_api_key("Test API Key"))
+        .with_pre_build_hook(|home| {
+            std::fs::write(home.join("AGENTS.md"), "KEEP_AGENTS_CONTEXT")
+                .expect("write global instructions");
+        })
+        .with_config(|config| {
+            config.developer_instructions = Some("KEEP_CONFIGURED_DEVELOPER_CONTEXT".to_string());
+        });
+    let codex = builder
+        .build(&server)
+        .await
+        .expect("create new conversation")
+        .codex;
+
+    codex
+        .submit(Op::UserInput {
+            items: vec![UserInput::Text {
+                text: "KEEP_USER_TURN_CONTEXT".into(),
+                text_elements: Vec::new(),
+            }],
+            final_output_json_schema: None,
+            responsesapi_client_metadata: None,
+            additional_context: Default::default(),
+            thread_settings: Default::default(),
+        })
+        .await
+        .unwrap();
+
+    wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+
+    let request = resp_mock.single_request();
+    assert_eq!(
+        request.instructions_text(),
+        "You are Codex, a coding agent operating in the user's workspace.\n\
+Follow the user's request and supplied workspace instructions.\n\
+Use the available tools to inspect, modify, and verify work. Do not claim a tool action succeeded unless its result confirms it.\n\
+Use commentary while working and final when returning control to the user."
+    );
+
+    let developer_text = request.message_input_texts("developer").join("\n");
+    assert!(developer_text.contains("KEEP_CONFIGURED_DEVELOPER_CONTEXT"));
+
+    let user_text = request.message_input_texts("user").join("\n");
+    assert!(user_text.contains("KEEP_AGENTS_CONTEXT"));
+    assert!(user_text.contains("KEEP_USER_TURN_CONTEXT"));
+
+    let body = request.body_json().to_string();
+    for removed_phrase in [
+        "You have tastes, preferences",
+        "Final answer structure and style guidelines",
+        "Avoid over-formatting responses",
+        "Use mermaid diagrams",
+        "request_user_input availability",
+        "PHASE 1 — Ground in the environment",
+    ] {
+        assert!(
+            !body.contains(removed_phrase),
+            "unexpected nonessential instruction {removed_phrase:?} in request"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

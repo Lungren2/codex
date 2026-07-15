@@ -1,3 +1,4 @@
+use codex_core_skills::MINIMAL_SKILLS_USAGE_INSTRUCTIONS;
 use codex_core_skills::SKILLS_HOW_TO_USE_WITH_ABSOLUTE_PATHS;
 use codex_core_skills::render_available_skills_body;
 use codex_extension_api::ContextualUserFragment;
@@ -17,6 +18,8 @@ impl AvailableSkillsInstructions {
         if include_skills_usage_instructions {
             skill_lines.push("### How to use skills".to_string());
             skill_lines.push(SKILLS_HOW_TO_USE_WITH_ABSOLUTE_PATHS.to_string());
+        } else {
+            skill_lines.push(MINIMAL_SKILLS_USAGE_INSTRUCTIONS.to_string());
         }
         Self { skill_lines }
     }

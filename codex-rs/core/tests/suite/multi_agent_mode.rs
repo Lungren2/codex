@@ -22,8 +22,8 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
 
-const NO_SPAWN_TEXT: &str = "Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.";
-const PROACTIVE_TEXT: &str = "Proactive multi-agent delegation is active.";
+const NO_SPAWN_TEXT: &str = "Mode: explicit-request-only.";
+const PROACTIVE_TEXT: &str = "Mode: proactive.";
 const CUSTOM_MODE_HINT_TEXT: &str = "Use the configured delegation policy.";
 
 fn add_ultra_reasoning(model_info: &mut ModelInfo) {

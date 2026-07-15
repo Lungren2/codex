@@ -60,7 +60,7 @@ mod tests {
         .expect("expected apps section");
 
         assert!(rendered.starts_with(APPS_INSTRUCTIONS_OPEN_TAG));
-        assert!(rendered.contains("## Apps (Connectors)"));
+        assert!(rendered.contains("Apps expose MCP tools through"));
         assert!(rendered.ends_with(APPS_INSTRUCTIONS_CLOSE_TAG));
     }
 }

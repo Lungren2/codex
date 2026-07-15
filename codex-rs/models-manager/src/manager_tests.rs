@@ -1168,3 +1168,93 @@ fn bundled_models_json_roundtrips() {
         "bundled models.json should contain at least one model"
     );
 }
+
+#[test]
+fn gpt_5_6_remote_metadata_keeps_local_minimal_instructions() {
+    let mut remote = crate::bundled_models_response()
+        .expect("bundled models should parse")
+        .models
+        .into_iter()
+        .find(|model| model.slug == "gpt-5.6-sol")
+        .expect("bundled models should include gpt-5.6-sol");
+    remote.context_window = Some(123_456);
+    remote.base_instructions = "remote base instructions".to_string();
+    let remote_messages = remote
+        .model_messages
+        .as_mut()
+        .expect("gpt-5.6-sol should define model messages");
+    remote_messages.instructions_template = Some("remote {{ personality }} template".to_string());
+    remote_messages
+        .instructions_variables
+        .as_mut()
+        .expect("gpt-5.6-sol should define instruction variables")
+        .personality_friendly = Some("remote friendly instructions".to_string());
+
+    let resolved = construct_model_info_from_candidates(
+        "gpt-5.6-sol",
+        &[remote],
+        &ModelsManagerConfig::default(),
+    );
+
+    assert_eq!(resolved.context_window, Some(123_456));
+    assert_eq!(
+        resolved.base_instructions,
+        crate::model_info::MINIMAL_GPT_5_6_INSTRUCTIONS
+    );
+    assert_eq!(
+        resolved.get_model_instructions(Some(codex_protocol::config_types::Personality::Friendly,)),
+        crate::model_info::MINIMAL_GPT_5_6_INSTRUCTIONS
+    );
+    assert!(!resolved.used_fallback_model_metadata);
+}
+
+#[test]
+fn gpt_5_6_models_use_minimal_base_instructions() {
+    const REMOVED_INSTRUCTION_PHRASES: &[&str] = &[
+        "# Personality",
+        "old friend",
+        "# Working with the user",
+        "Formatting rules",
+        "clickable markdown link",
+        "# Using skills",
+        "How to use skills",
+    ];
+
+    let response = crate::bundled_models_response()
+        .unwrap_or_else(|err| panic!("bundled models.json should parse: {err}"));
+
+    for slug in ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"] {
+        let model = response
+            .models
+            .iter()
+            .find(|model| model.slug == slug)
+            .unwrap_or_else(|| panic!("bundled models.json should include {slug}"));
+        let resolved = model.get_model_instructions(/*personality*/ None);
+        let instructions_template = model
+            .model_messages
+            .as_ref()
+            .and_then(|messages| messages.instructions_template.as_deref());
+
+        assert_eq!(
+            model.base_instructions,
+            crate::model_info::MINIMAL_GPT_5_6_INSTRUCTIONS,
+            "{slug}"
+        );
+        assert_eq!(
+            instructions_template,
+            Some(crate::model_info::MINIMAL_GPT_5_6_INSTRUCTIONS),
+            "{slug}"
+        );
+        assert_eq!(
+            resolved,
+            crate::model_info::MINIMAL_GPT_5_6_INSTRUCTIONS,
+            "{slug}"
+        );
+        for removed_phrase in REMOVED_INSTRUCTION_PHRASES {
+            assert!(
+                !resolved.contains(removed_phrase),
+                "{slug} retained removed instruction phrase {removed_phrase:?}"
+            );
+        }
+    }
+}

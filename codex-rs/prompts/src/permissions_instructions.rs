@@ -23,7 +23,7 @@ const APPROVAL_POLICY_ON_REQUEST_RULE: &str =
     include_str!("../templates/permissions/approval_policy/on_request.md");
 const APPROVAL_POLICY_ON_REQUEST_RULE_REQUEST_PERMISSION: &str =
     include_str!("../templates/permissions/approval_policy/on_request_rule_request_permission.md");
-const AUTO_REVIEW_APPROVAL_SUFFIX: &str = "`approvals_reviewer` is `auto_review`: Sandbox escalations with require_escalated will be reviewed for compliance with the policy. If a rejection happens, you should proceed only with a materially safer alternative, or inform the user of the risk and send a final message to ask for approval.";
+const AUTO_REVIEW_APPROVAL_SUFFIX: &str = "`approvals_reviewer` is `auto_review`: after rejection, use a materially safer alternative or ask the user for approval in the final response.";
 
 const SANDBOX_MODE_DANGER_FULL_ACCESS: &str =
     include_str!("../templates/permissions/sandbox_mode/danger_full_access.md");
@@ -243,9 +243,7 @@ fn approval_text(
             sections.push(request_permissions_tool_prompt_section().to_string());
         }
         if let Some(prefixes) = approved_command_prefixes_text(exec_policy) {
-            sections.push(format!(
-                "## Approved command prefixes\nThe following prefix rules have already been approved: {prefixes}"
-            ));
+            sections.push(format!("Approved `prefix_rule`s: {prefixes}."));
         }
         sections.join("\n\n")
     };
@@ -319,7 +317,7 @@ fn denied_reads_text(file_system_policy: &FileSystemSandboxPolicy, cwd: &Path) -
     }
 
     Some(format!(
-        "## Denied filesystem reads\nThe active permission profile denies reading these paths/globs. Do not request escalation or additional permissions to read them; these denials are policy restrictions.\n{}",
+        "Reads denied by policy (not approvable):\n{}",
         entries.join("\n")
     ))
 }
@@ -330,11 +328,11 @@ fn approved_command_prefixes_text(exec_policy: &Policy) -> Option<String> {
 }
 
 fn granular_prompt_intro_text() -> &'static str {
-    "# Approval Requests\n\nApproval policy is `granular`. Categories set to `false` are automatically rejected instead of prompting the user."
+    "`approval_policy` is `granular`."
 }
 
 fn request_permissions_tool_prompt_section() -> &'static str {
-    "# request_permissions Tool\n\nThe built-in `request_permissions` tool is available in this session. Invoke it when you need to request additional `network` or `file_system` permissions before later shell-like commands need them. Request only the specific permissions required for the task."
+    "`request_permissions` is available for requesting only the required `network` or `file_system` access."
 }
 
 fn granular_instructions(
@@ -380,14 +378,11 @@ fn granular_instructions(
     let mut sections = vec![granular_prompt_intro_text().to_string()];
 
     if !prompted_categories.is_empty() {
-        sections.push(format!(
-            "These approval categories may still prompt the user when needed:\n{}",
-            prompted_categories.join("\n")
-        ));
+        sections.push(format!("May prompt:\n{}", prompted_categories.join("\n")));
     }
     if !rejected_categories.is_empty() {
         sections.push(format!(
-            "These approval categories are automatically rejected instead of prompting the user:\n{}",
+            "Automatically rejected:\n{}",
             rejected_categories.join("\n")
         ));
     }
@@ -401,9 +396,7 @@ fn granular_instructions(
     }
 
     if let Some(prefixes) = approved_command_prefixes_text(exec_policy) {
-        sections.push(format!(
-            "## Approved command prefixes\nThe following prefix rules have already been approved: {prefixes}"
-        ));
+        sections.push(format!("Approved `prefix_rule`s: {prefixes}."));
     }
 
     sections.join("\n\n")
