@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::payload::RawPayloadId;
 use crate::raw_event::RawEventSeq;
@@ -15,6 +16,7 @@ use super::ConversationItemId;
 use super::EdgeId;
 use super::McpCallId;
 use super::ModelVisibleCallId;
+use super::StageInvocationId;
 use super::TerminalId;
 use super::TerminalOperationId;
 use super::ToolCallId;
@@ -48,6 +50,51 @@ pub struct CodeCell {
     pub source_js: String,
     pub nested_tool_call_ids: Vec<ToolCallId>,
     pub wait_tool_call_ids: Vec<ToolCallId>,
+    /// Workflow stages invoked directly by this code cell.
+    pub stage_invocation_ids: Vec<StageInvocationId>,
+}
+
+/// Durable authoritative envelope for one attempted workflow stage transition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StageResult {
+    pub run_id: String,
+    pub stage_id: String,
+    pub invocation_id: StageInvocationId,
+    pub parent_invocation_id: Option<StageInvocationId>,
+    pub attempt: u32,
+    pub reserved_at_unix_ms: i64,
+    pub started_at_unix_ms: Option<i64>,
+    pub finished_at_unix_ms: Option<i64>,
+    pub deadline_at_unix_ms: i64,
+    pub status: StageStatus,
+    pub output_claim: Option<Value>,
+    pub effective_settings: Value,
+    pub context_manifest: Value,
+    pub usage: Value,
+    pub tool_evidence: Vec<String>,
+    pub policy_violations: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// Complete stage lifecycle, including reservation and every terminal class.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageStatus {
+    Reserved,
+    Completed,
+    InvalidOutput,
+    TimedOut,
+    Cancelled,
+    Crashed,
+    WorkerFailed,
+    BoundExceeded,
+    Interrupted,
+}
+
+impl StageStatus {
+    pub fn is_terminal(&self) -> bool {
+        !matches!(self, Self::Reserved)
+    }
 }
 
 /// Code-mode runtime lifecycle.

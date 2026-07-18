@@ -11,6 +11,45 @@ use crate::ToolDefinition;
 pub const DEFAULT_EXEC_YIELD_TIME_MS: u64 = 10_000;
 pub const DEFAULT_WAIT_YIELD_TIME_MS: u64 = 10_000;
 pub const DEFAULT_MAX_OUTPUT_TOKENS_PER_EXEC_CALL: usize = 10_000;
+pub const DEFAULT_MAX_SOURCE_BYTES_PER_SESSION: usize = 256 * 1024;
+pub const DEFAULT_MAX_CELLS_PER_SESSION: u64 = 64;
+pub const DEFAULT_MAX_CONCURRENT_CELLS_PER_SESSION: usize = 8;
+pub const DEFAULT_MAX_NESTED_TOOL_CALLS_PER_SESSION: u64 = 128;
+pub const DEFAULT_MAX_CONCURRENT_NESTED_TOOL_CALLS_PER_SESSION: usize = 8;
+pub const DEFAULT_MAX_STORED_BYTES_PER_SESSION: usize = 1024 * 1024;
+pub const DEFAULT_MAX_RETURNED_BYTES_PER_CELL: usize = 1024 * 1024;
+pub const DEFAULT_MAX_SESSION_RUNTIME_MS: u64 = 45 * 60 * 1000;
+
+/// Host-owned hard bounds for one code-mode session.
+///
+/// These limits are intentionally not part of [`ExecuteRequest`]: isolate code
+/// cannot widen its own authority by changing an invocation payload.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RuntimeBounds {
+    pub max_source_bytes: usize,
+    pub max_cells: u64,
+    pub max_concurrent_cells: usize,
+    pub max_nested_tool_calls: u64,
+    pub max_concurrent_nested_tool_calls: usize,
+    pub max_stored_bytes: usize,
+    pub max_returned_bytes: usize,
+    pub max_runtime_ms: u64,
+}
+
+impl Default for RuntimeBounds {
+    fn default() -> Self {
+        Self {
+            max_source_bytes: DEFAULT_MAX_SOURCE_BYTES_PER_SESSION,
+            max_cells: DEFAULT_MAX_CELLS_PER_SESSION,
+            max_concurrent_cells: DEFAULT_MAX_CONCURRENT_CELLS_PER_SESSION,
+            max_nested_tool_calls: DEFAULT_MAX_NESTED_TOOL_CALLS_PER_SESSION,
+            max_concurrent_nested_tool_calls: DEFAULT_MAX_CONCURRENT_NESTED_TOOL_CALLS_PER_SESSION,
+            max_stored_bytes: DEFAULT_MAX_STORED_BYTES_PER_SESSION,
+            max_returned_bytes: DEFAULT_MAX_RETURNED_BYTES_PER_CELL,
+            max_runtime_ms: DEFAULT_MAX_SESSION_RUNTIME_MS,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ExecuteRequest {

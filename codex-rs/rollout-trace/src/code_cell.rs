@@ -6,6 +6,8 @@
 //! no-op capable handle through execution and waits.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use codex_code_mode::RuntimeResponse;
 use serde::Serialize;
@@ -15,6 +17,7 @@ use crate::model::AgentThreadId;
 use crate::model::CodeCellRuntimeStatus;
 use crate::model::CodexTurnId;
 use crate::model::ModelVisibleCallId;
+use crate::model::StageResult;
 use crate::payload::RawPayloadKind;
 use crate::payload::RawPayloadRef;
 use crate::raw_event::RawTraceEventContext;
@@ -25,6 +28,13 @@ use crate::writer::TraceWriter;
 #[derive(Clone, Debug)]
 pub struct CodeCellTraceContext {
     state: CodeCellTraceContextState,
+}
+
+/// No-op capable trace handle pairing one reservation with one terminal stage result.
+#[derive(Clone, Debug)]
+pub struct StageTraceContext {
+    cell: CodeCellTraceContext,
+    terminal_recorded: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Debug)]
@@ -129,6 +139,40 @@ impl CodeCellTraceContext {
                 response_payload: code_cell_response_payload(context, response),
             },
         );
+    }
+
+    /// Persists a stage reservation before worker inference can begin.
+    pub fn reserve_stage(&self, result: StageResult) -> StageTraceContext {
+        if let CodeCellTraceContextState::Enabled(context) = &self.state {
+            append_with_context_best_effort(
+                context,
+                RawTraceEventPayload::StageReserved {
+                    result,
+                    parent_runtime_cell_id: Some(context.runtime_cell_id.clone()),
+                },
+            );
+        }
+        StageTraceContext {
+            cell: self.clone(),
+            terminal_recorded: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+impl StageTraceContext {
+    /// Persists the sole terminal envelope for this reserved stage.
+    pub fn record_terminal(&self, result: StageResult) {
+        if self
+            .terminal_recorded
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let CodeCellTraceContextState::Enabled(context) = &self.cell.state else {
+            return;
+        };
+        append_with_context_best_effort(context, RawTraceEventPayload::StageCompleted { result });
     }
 }
 

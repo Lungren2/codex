@@ -138,6 +138,7 @@ pub(crate) trait SessionRuntimeDelegate: Send + Sync + 'static {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Error {
     ShuttingDown,
+    BoundExceeded(String),
     CellIdSpaceExhausted,
     DuplicateCell(CellId),
     MissingCell(CellId),
@@ -151,6 +152,7 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ShuttingDown => formatter.write_str("code mode session is shutting down"),
+            Self::BoundExceeded(message) => formatter.write_str(message),
             Self::CellIdSpaceExhausted => {
                 formatter.write_str("code mode session exhausted its cell ID space")
             }

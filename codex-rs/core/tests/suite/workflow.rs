@@ -102,7 +102,50 @@ async fn workflow_fresh_returns_schema_constrained_result() -> Result<()> {
         serde_json::json!(["answer"])
     );
     let result = workflow_result(&requests[2], "fresh-cell");
-    assert_eq!(result["output"], serde_json::json!({ "answer": 42 }));
+    assert_eq!(result["output_claim"], serde_json::json!({ "answer": 42 }));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workflow_all_rejects_routing_overrides_before_worker_creation() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let code = r#"const errors=[];for(const override of [{model:"gpt-5.6-sol"},{reasoning_effort:"high"}]){try{await tools.workflow__run({prompt:"worker prompt",context:{mode:"all"},...override});}catch(error){errors.push(String(error));}}text(JSON.stringify(errors));"#;
+    let mock = mount_sse_sequence(
+        &server,
+        vec![
+            cell_response("override-root", "override-cell", code),
+            worker_response("override-follow-up", "done", None),
+        ],
+    )
+    .await;
+    let test = build_workflow_test(&server, ServiceTier::Fast).await?;
+    let mut created = test.thread_manager.subscribe_thread_created();
+
+    test.submit_turn("reject full-history overrides").await?;
+
+    let requests = mock.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "override rejection must not call a worker"
+    );
+    let output = requests[1].custom_tool_call_output("override-cell")["output"]
+        .as_array()
+        .expect("code cell output should be content items")
+        .iter()
+        .filter_map(|item| item["text"].as_str())
+        .skip(1)
+        .collect::<String>();
+    let errors: Vec<String> = serde_json::from_str(&output)?;
+    assert_eq!(errors.len(), 2);
+    assert!(errors.iter().all(|error| error.contains(
+        "Full-history forked agents inherit the parent agent type, model, and reasoning effort"
+    )));
+    assert!(matches!(
+        created.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
     Ok(())
 }
 

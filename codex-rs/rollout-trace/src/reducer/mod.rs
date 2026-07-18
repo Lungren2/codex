@@ -18,6 +18,7 @@ use crate::bundle::REDUCED_TRACE_SCHEMA_VERSION;
 use crate::bundle::TraceBundleManifest;
 use crate::model::ExecutionStatus;
 use crate::model::RolloutTrace;
+use crate::model::StageStatus;
 use crate::payload::RawPayloadRef;
 use crate::raw_event::RawTraceEvent;
 use crate::raw_event::RawTraceEventPayload;
@@ -26,6 +27,9 @@ mod code_cell;
 mod compaction;
 mod conversation;
 mod inference;
+#[cfg(test)]
+#[path = "stage_tests.rs"]
+mod stage_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod thread;
@@ -46,6 +50,7 @@ pub fn replay_bundle(bundle_dir: impl AsRef<Path>) -> Result<RolloutTrace> {
     let manifest: TraceBundleManifest =
         serde_json::from_reader(File::open(bundle_dir.join(MANIFEST_FILE_NAME))?)
             .with_context(|| format!("read {}", bundle_dir.join(MANIFEST_FILE_NAME).display()))?;
+    let mut last_wall_time_unix_ms = manifest.started_at_unix_ms;
     let mut reducer = TraceReducer {
         rollout: RolloutTrace::new(
             REDUCED_TRACE_SCHEMA_VERSION,
@@ -63,6 +68,7 @@ pub fn replay_bundle(bundle_dir: impl AsRef<Path>) -> Result<RolloutTrace> {
         pending_code_cell_starts: BTreeMap::new(),
         pending_code_cell_lifecycle_events: BTreeMap::new(),
         pending_agent_interaction_edges: Vec::new(),
+        pending_stage_parents: Vec::new(),
     };
 
     let event_log_path = bundle_dir.join(RAW_EVENT_LOG_FILE_NAME);
@@ -75,12 +81,15 @@ pub fn replay_bundle(bundle_dir: impl AsRef<Path>) -> Result<RolloutTrace> {
         }
         let event: RawTraceEvent = serde_json::from_str(&line)
             .with_context(|| format!("parse trace event line {}", line_index + 1))?;
+        last_wall_time_unix_ms = last_wall_time_unix_ms.max(event.wall_time_unix_ms);
         reducer.apply_event(event)?;
     }
     // Spawn edges prefer the child task message as their target, but a child can
     // fail before that message is ever reduced. Only after replaying the whole
     // bundle do we know which spawn deliveries need the child-thread fallback.
     reducer.resolve_pending_spawn_edge_fallbacks()?;
+    reducer.resolve_pending_stage_parents()?;
+    reducer.close_abandoned_stage_reservations(last_wall_time_unix_ms);
 
     Ok(reducer.rollout)
 }
@@ -133,6 +142,8 @@ struct TraceReducer {
     /// as a `ConversationItem`, so the reducer keeps the delivery edge pending until it can point
     /// at the exact model-visible item instead of a coarse thread.
     pending_agent_interaction_edges: Vec<PendingAgentInteractionEdge>,
+    /// Stage-to-cell links that arrived before the model-visible exec source was reduced.
+    pending_stage_parents: Vec<(String, String, String)>,
 }
 
 impl TraceReducer {
@@ -386,6 +397,70 @@ impl TraceReducer {
                     status,
                 )?;
             }
+            RawTraceEventPayload::StageReserved {
+                result,
+                parent_runtime_cell_id,
+            } => {
+                if !matches!(result.status, StageStatus::Reserved) {
+                    bail!(
+                        "stage reservation {} had terminal status {:?}",
+                        result.invocation_id,
+                        result.status
+                    );
+                }
+                if self
+                    .rollout
+                    .stage_results
+                    .contains_key(&result.invocation_id)
+                {
+                    bail!("duplicate stage reservation {}", result.invocation_id);
+                }
+                if let (Some(thread_id), Some(runtime_cell_id)) =
+                    (event.thread_id, parent_runtime_cell_id)
+                {
+                    self.pending_stage_parents.push((
+                        thread_id,
+                        runtime_cell_id,
+                        result.invocation_id.clone(),
+                    ));
+                }
+                self.rollout
+                    .stage_results
+                    .insert(result.invocation_id.clone(), result);
+            }
+            RawTraceEventPayload::StageCompleted { result } => {
+                if !result.status.is_terminal() {
+                    bail!("stage completion {} was not terminal", result.invocation_id);
+                }
+                let reserved = self
+                    .rollout
+                    .stage_results
+                    .get_mut(&result.invocation_id)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "stage completion {} had no reservation",
+                            result.invocation_id
+                        )
+                    })?;
+                if reserved.status.is_terminal() {
+                    bail!("duplicate stage completion {}", result.invocation_id);
+                }
+                if reserved.run_id != result.run_id
+                    || reserved.stage_id != result.stage_id
+                    || reserved.parent_invocation_id != result.parent_invocation_id
+                    || reserved.attempt != result.attempt
+                    || reserved.reserved_at_unix_ms != result.reserved_at_unix_ms
+                    || reserved.deadline_at_unix_ms != result.deadline_at_unix_ms
+                    || reserved.effective_settings != result.effective_settings
+                    || reserved.context_manifest != result.context_manifest
+                {
+                    bail!(
+                        "stage completion {} changed immutable reservation metadata",
+                        result.invocation_id
+                    );
+                }
+                *reserved = result;
+            }
             RawTraceEventPayload::CompactionRequestStarted {
                 compaction_id,
                 compaction_request_id,
@@ -487,5 +562,40 @@ impl TraceReducer {
         self.rollout
             .raw_payloads
             .insert(payload.raw_payload_id.clone(), payload.clone());
+    }
+
+    fn close_abandoned_stage_reservations(&mut self, finished_at_unix_ms: i64) {
+        for result in self.rollout.stage_results.values_mut() {
+            if result.status.is_terminal() {
+                continue;
+            }
+            result.status = StageStatus::Interrupted;
+            result.finished_at_unix_ms = Some(finished_at_unix_ms.max(result.reserved_at_unix_ms));
+            result.error = Some(
+                "workflow runtime exited before the reserved stage produced a terminal result"
+                    .to_string(),
+            );
+        }
+    }
+
+    fn resolve_pending_stage_parents(&mut self) -> Result<()> {
+        for (thread_id, runtime_cell_id, invocation_id) in
+            std::mem::take(&mut self.pending_stage_parents)
+        {
+            let code_cell_id = self.code_cell_id_for_runtime_cell_id(
+                &thread_id,
+                &runtime_cell_id,
+                "workflow stage reservation",
+            )?;
+            let code_cell = self
+                .rollout
+                .code_cells
+                .get_mut(&code_cell_id)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("workflow stage parent code cell {code_cell_id} is missing")
+                })?;
+            code_cell.stage_invocation_ids.push(invocation_id);
+        }
+        Ok(())
     }
 }

@@ -6,6 +6,7 @@ use std::task::Poll;
 use std::task::Waker;
 use std::time::Duration;
 
+use codex_code_mode_protocol::RuntimeBounds;
 use pretty_assertions::assert_eq;
 use serde_json::Value as JsonValue;
 use tokio_util::sync::CancellationToken;
@@ -174,6 +175,157 @@ fn execute_request(source: &str) -> CreateCellRequest {
         enabled_tools: Vec::new(),
         source: source.to_string(),
     }
+}
+
+#[tokio::test]
+async fn host_bounds_reject_source_cell_count_and_expired_deadline() {
+    let cases = [
+        (
+            RuntimeBounds {
+                max_source_bytes: 3,
+                ..RuntimeBounds::default()
+            },
+            "text('too large')",
+            "maximum is 3 bytes",
+        ),
+        (
+            RuntimeBounds {
+                max_cells: 0,
+                ..RuntimeBounds::default()
+            },
+            "",
+            "0 cell limit",
+        ),
+        (
+            RuntimeBounds {
+                max_runtime_ms: 0,
+                ..RuntimeBounds::default()
+            },
+            "",
+            "immutable deadline",
+        ),
+    ];
+
+    for (bounds, source, expected) in cases {
+        let runtime = SessionRuntime::new_with_bounds_and_task_failure_handler(
+            Arc::new(RecordingDelegate),
+            bounds,
+            /*task_failure_handler*/ None,
+        );
+        let error = runtime
+            .execute(
+                execute_request(source),
+                ObserveMode::YieldAfter(Duration::from_secs(1)),
+            )
+            .await
+            .err()
+            .expect("bound should reject cell admission");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn source_byte_bound_is_cumulative_across_attempts() {
+    let runtime = SessionRuntime::new_with_bounds_and_task_failure_handler(
+        Arc::new(RecordingDelegate),
+        RuntimeBounds {
+            max_source_bytes: 3,
+            ..RuntimeBounds::default()
+        },
+        /*task_failure_handler*/ None,
+    );
+
+    runtime
+        .execute(
+            execute_request("1+1"),
+            ObserveMode::YieldAfter(Duration::from_secs(1)),
+        )
+        .await
+        .unwrap()
+        .initial_event()
+        .await
+        .unwrap();
+    let error = runtime
+        .execute(
+            execute_request("2"),
+            ObserveMode::YieldAfter(Duration::from_secs(1)),
+        )
+        .await
+        .err()
+        .expect("second cell should exceed cumulative source bytes");
+    assert!(error.to_string().contains("before this 1 byte cell"));
+}
+
+#[tokio::test]
+async fn host_bounds_turn_stored_and_returned_overflow_into_terminal_failures() {
+    let bounds = RuntimeBounds {
+        max_stored_bytes: 8,
+        max_returned_bytes: 4,
+        ..RuntimeBounds::default()
+    };
+    let runtime = SessionRuntime::new_with_bounds_and_task_failure_handler(
+        Arc::new(RecordingDelegate),
+        bounds,
+        /*task_failure_handler*/ None,
+    );
+
+    let returned = runtime
+        .execute(
+            execute_request("text('12345')"),
+            ObserveMode::YieldAfter(Duration::from_secs(1)),
+        )
+        .await
+        .unwrap()
+        .initial_event()
+        .await;
+    assert!(matches!(
+        returned,
+        Ok(CellEvent::Completed {
+            error_text: Some(error),
+            ..
+        }) if error.contains("returned 5 bytes")
+    ));
+
+    let stored = runtime
+        .execute(
+            execute_request("store('key', 'value')"),
+            ObserveMode::YieldAfter(Duration::from_secs(1)),
+        )
+        .await
+        .unwrap()
+        .initial_event()
+        .await;
+    assert!(matches!(
+        stored,
+        Ok(CellEvent::Completed {
+            error_text: Some(error),
+            ..
+        }) if error.contains("stored byte limit")
+    ));
+}
+
+#[test]
+fn returned_byte_bound_includes_buffered_initial_yield_items() {
+    let event = bounded_completion_event(
+        CellEvent::Completed {
+            content_items: vec![OutputItem::Text {
+                text: "34".to_string(),
+            }],
+            error_text: None,
+        },
+        Some(&[OutputItem::Text {
+            text: "12".to_string(),
+        }]),
+        /*max_returned_bytes*/ 3,
+    );
+
+    assert!(matches!(
+        event,
+        CellEvent::Completed {
+            error_text: Some(error),
+            ..
+        } if error.contains("returned 4 bytes")
+    ));
 }
 
 #[tokio::test]

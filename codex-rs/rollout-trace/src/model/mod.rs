@@ -38,6 +38,8 @@ pub type ModelVisibleCallId = String;
 pub type CodeModeRuntimeToolId = String;
 /// Reducer-owned ID for one model-authored `exec` JavaScript cell.
 pub type CodeCellId = String;
+/// Host-assigned identity for one concrete workflow stage attempt.
+pub type StageInvocationId = String;
 /// Process/session ID returned by Codex's terminal runtime.
 pub type TerminalId = String;
 /// Reducer-owned ID for one command/write/poll operation against a terminal.
@@ -74,6 +76,8 @@ pub struct RolloutTrace {
     pub inference_calls: BTreeMap<InferenceCallId, InferenceCall>,
     /// Model-authored `exec` JavaScript cells keyed by reducer-owned cell ID.
     pub code_cells: BTreeMap<CodeCellId, CodeCell>,
+    /// Durable workflow stage envelopes keyed by host-assigned invocation id.
+    pub stage_results: BTreeMap<StageInvocationId, StageResult>,
     pub tool_calls: BTreeMap<ToolCallId, ToolCall>,
     /// Terminal runtime sessions keyed by process/session ID returned by the runtime.
     pub terminal_sessions: BTreeMap<TerminalId, TerminalSession>,
@@ -111,6 +115,7 @@ impl RolloutTrace {
             conversation_items: BTreeMap::new(),
             inference_calls: BTreeMap::new(),
             code_cells: BTreeMap::new(),
+            stage_results: BTreeMap::new(),
             tool_calls: BTreeMap::new(),
             terminal_sessions: BTreeMap::new(),
             terminal_operations: BTreeMap::new(),

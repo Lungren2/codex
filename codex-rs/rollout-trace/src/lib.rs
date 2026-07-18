@@ -25,6 +25,7 @@ mod writer;
 pub use bundle::REDUCED_STATE_FILE_NAME;
 /// No-op-capable handle for recording one code-mode runtime cell.
 pub use code_cell::CodeCellTraceContext;
+pub use code_cell::StageTraceContext;
 /// Raw checkpoint payload for a remote compaction install event.
 pub use compaction::CompactionCheckpointTracePayload;
 /// No-op-capable handle for recording remote-compaction requests.

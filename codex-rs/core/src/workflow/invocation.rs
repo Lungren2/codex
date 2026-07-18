@@ -5,6 +5,7 @@ use crate::agent::exceeds_thread_spawn_depth_limit;
 use crate::agent::next_thread_spawn_depth;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
+use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -13,13 +14,15 @@ use crate::tools::handlers::multi_agents_common::apply_requested_spawn_agent_mod
 use crate::tools::handlers::multi_agents_common::apply_spawn_agent_service_tier;
 use crate::tools::handlers::multi_agents_common::build_agent_spawn_config;
 use crate::tools::handlers::multi_agents_common::collab_spawn_error;
+use crate::tools::handlers::multi_agents_common::reject_full_fork_spawn_overrides;
 use crate::tools::handlers::multi_agents_common::thread_spawn_source;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
-use codex_protocol::ThreadId;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::TokenUsage;
 use codex_protocol::user_input::UserInput;
+use codex_rollout_trace::StageResult;
+use codex_rollout_trace::StageStatus;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiNamespace;
 use codex_tools::ResponsesApiNamespaceTool;
@@ -31,13 +34,18 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
+use std::time::Duration;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 const NAMESPACE: &str = "workflow";
 const TOOL_NAME: &str = "run";
 const WORKFLOW_VALUE_MAX_TOKENS: usize = 8_000;
+const WORKFLOW_STAGE_MAX_DURATION: Duration = Duration::from_secs(45 * 60);
 
 #[derive(Debug, Deserialize)]
 struct WorkflowRunArgs {
+    stage_id: Option<String>,
     prompt: String,
     context: WorkflowContext,
     model: Option<String>,
@@ -60,32 +68,10 @@ enum WorkflowContextMode {
     LastN,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 struct WorkflowRunResult {
-    worker_id: String,
-    thread_id: ThreadId,
-    status: WorkflowRunStatus,
-    output: Value,
-    usage: TokenUsage,
-    effective_settings: WorkflowEffectiveSettings,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum WorkflowRunStatus {
-    Completed,
-    Interrupted,
-    Errored,
-    Shutdown,
-    NotFound,
-    OutputTooLarge,
-}
-
-#[derive(Debug, Serialize)]
-struct WorkflowEffectiveSettings {
-    model: String,
-    reasoning_effort: Option<ReasoningEffort>,
-    service_tier: Option<String>,
+    #[serde(flatten)]
+    stage: StageResult,
 }
 
 pub(crate) struct WorkflowRunHandler;
@@ -112,11 +98,11 @@ impl CoreToolRuntime for WorkflowRunHandler {
 
 impl ToolOutput for WorkflowRunResult {
     fn log_preview(&self) -> String {
-        format!("workflow worker {} finished", self.worker_id)
+        format!("workflow stage {} finished", self.stage.invocation_id)
     }
 
     fn success_for_logging(&self) -> bool {
-        matches!(self.status, WorkflowRunStatus::Completed)
+        matches!(self.stage.status, StageStatus::Completed)
     }
 
     fn to_response_item(
@@ -142,6 +128,7 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
         turn,
         cancellation_token,
         call_id,
+        source: call_source,
         payload,
         ..
     } = invocation;
@@ -155,6 +142,13 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
     })?;
     validate_prompt(&args.prompt)?;
     let fork_mode = context_fork_mode(&args.context)?;
+    if matches!(fork_mode.as_ref(), Some(SpawnAgentForkMode::FullHistory)) {
+        reject_full_fork_spawn_overrides(
+            /*agent_type*/ None,
+            args.model.as_deref(),
+            args.reasoning_effort.clone(),
+        )?;
+    }
     let child_depth = next_thread_spawn_depth(&turn.session_source);
     if exceeds_thread_spawn_depth_limit(child_depth, turn.config.agent_max_depth) {
         return Err(FunctionCallError::RespondToModel(
@@ -181,6 +175,60 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
         args.service_tier.as_deref(),
     )
     .await?;
+    let context_manifest = json!({
+        "mode": workflow_context_mode_name(args.context.mode),
+        "turns": args.context.turns,
+        "prompt_bytes": args.prompt.len(),
+        "environment_ids": turn.environments.to_selections().into_iter().map(|selection| selection.environment_id).collect::<Vec<_>>(),
+        "cwd": config.cwd.as_path().display().to_string(),
+        "approval_policy": format!("{:?}", turn.approval_policy),
+        "sandbox_policy": format!("{:?}", turn.sandbox_policy()),
+    });
+    let effective_settings = json!({
+        "model": config.model,
+        "reasoning_effort": config.model_reasoning_effort,
+        "service_tier": config.service_tier,
+    });
+    let parent_runtime_cell_id = match call_source {
+        ToolCallSource::CodeMode { cell_id, .. } => cell_id,
+        ToolCallSource::Direct => {
+            return Err(FunctionCallError::Fatal(
+                "workflow.run bypassed the code-mode stage kernel".to_string(),
+            ));
+        }
+    };
+    let reserved_at_unix_ms = unix_time_ms();
+    let deadline = tokio::time::Instant::now() + WORKFLOW_STAGE_MAX_DURATION;
+    let deadline_at_unix_ms = reserved_at_unix_ms
+        .saturating_add(i64::try_from(WORKFLOW_STAGE_MAX_DURATION.as_millis()).unwrap_or(i64::MAX));
+    let mut result = WorkflowRunResult {
+        stage: StageResult {
+            run_id: session.thread_id.to_string(),
+            stage_id: args.stage_id.clone().unwrap_or_else(|| call_id.clone()),
+            invocation_id: call_id.clone(),
+            parent_invocation_id: None,
+            attempt: 1,
+            reserved_at_unix_ms,
+            started_at_unix_ms: None,
+            finished_at_unix_ms: None,
+            deadline_at_unix_ms,
+            status: StageStatus::Reserved,
+            output_claim: None,
+            effective_settings,
+            context_manifest,
+            usage: serde_json::to_value(TokenUsage::default()).unwrap_or_default(),
+            tool_evidence: Vec::new(),
+            policy_violations: Vec::new(),
+            error: None,
+        },
+    };
+    let stage_trace = session
+        .services
+        .rollout_thread_trace
+        .code_cell_trace_context(turn.sub_id.clone(), parent_runtime_cell_id)
+        .reserve_stage(result.stage.clone());
+    result.stage.started_at_unix_ms = Some(unix_time_ms());
+
     let input = vec![UserInput::Text {
         text: args.prompt,
         text_elements: Vec::new(),
@@ -192,7 +240,7 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
         /*agent_role*/ None,
         /*task_name*/ None,
     )?;
-    let spawned = session
+    let spawned = match session
         .services
         .agent_control
         .spawn_workflow_worker(
@@ -201,72 +249,79 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
             args.output_schema.clone(),
             source,
             SpawnAgentOptions {
-                fork_parent_spawn_call_id: fork_mode.as_ref().map(|_| call_id),
+                fork_parent_spawn_call_id: fork_mode.as_ref().map(|_| call_id.clone()),
                 fork_mode,
                 parent_thread_id: Some(session.thread_id),
                 environments: Some(turn.environments.to_selections()),
             },
         )
         .await
-        .map_err(collab_spawn_error)?;
+    {
+        Ok(spawned) => spawned,
+        Err(error) => {
+            result.stage.status = StageStatus::WorkerFailed;
+            result.stage.finished_at_unix_ms = Some(unix_time_ms());
+            result.stage.error = Some(collab_spawn_error(error).to_string());
+            stage_trace.record_terminal(result.stage.clone());
+            return Ok(result);
+        }
+    };
     let thread_id = spawned.thread_id;
-    let mut status_rx = session
+    result
+        .stage
+        .tool_evidence
+        .push(format!("worker:{thread_id}"));
+    let mut status_rx = match session
         .services
         .agent_control
         .subscribe_status(thread_id)
         .await
-        .map_err(collab_spawn_error)?;
-    let terminal_status = loop {
+    {
+        Ok(status_rx) => status_rx,
+        Err(error) => {
+            result.stage.status = StageStatus::Crashed;
+            result.stage.finished_at_unix_ms = Some(unix_time_ms());
+            result.stage.error = Some(collab_spawn_error(error).to_string());
+            stage_trace.record_terminal(result.stage.clone());
+            return Ok(result);
+        }
+    };
+    let completion = loop {
         let status = status_rx.borrow().clone();
         if !matches!(status, AgentStatus::PendingInit | AgentStatus::Running) {
-            break status;
+            break StageCompletion::Worker(status);
         }
         tokio::select! {
             changed = status_rx.changed() => {
                 if changed.is_err() {
-                    break AgentStatus::NotFound;
+                    break StageCompletion::Worker(AgentStatus::NotFound);
                 }
             }
             _ = cancellation_token.cancelled() => {
                 let _ = session.services.agent_control.interrupt_agent(thread_id).await;
-                break wait_for_worker_cleanup(&mut status_rx).await;
+                wait_for_worker_cleanup(&mut status_rx).await;
+                break StageCompletion::Cancelled;
+            }
+            () = tokio::time::sleep_until(deadline) => {
+                let _ = session.services.agent_control.interrupt_agent(thread_id).await;
+                wait_for_worker_cleanup(&mut status_rx).await;
+                break StageCompletion::TimedOut;
             }
         }
     };
-    if cancellation_token.is_cancelled() {
-        return Err(FunctionCallError::RespondToModel(
-            "workflow.run was cancelled".to_string(),
-        ));
-    }
-    let config = session
-        .services
-        .agent_control
-        .get_agent_config_snapshot(thread_id)
-        .await
-        .ok_or_else(|| {
-            FunctionCallError::RespondToModel(format!(
-                "workflow worker {thread_id} disappeared before its result was collected"
-            ))
-        })?;
-    let usage = session
-        .services
-        .agent_control
-        .get_agent_last_token_usage(thread_id)
-        .await
-        .unwrap_or_default();
-    let (status, output) = terminal_output(terminal_status, args.output_schema.is_some())?;
-    Ok(WorkflowRunResult {
-        worker_id: thread_id.to_string(),
-        thread_id,
-        status,
-        output,
-        usage,
-        effective_settings: WorkflowEffectiveSettings {
-            model: config.model,
-            reasoning_effort: config.reasoning_effort,
-            service_tier: config.service_tier,
-        },
-    })
+    result.stage.usage = serde_json::to_value(
+        session
+            .services
+            .agent_control
+            .get_agent_last_token_usage(thread_id)
+            .await
+            .unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    apply_terminal_completion(&mut result, completion, args.output_schema.is_some());
+    result.stage.finished_at_unix_ms = Some(unix_time_ms());
+    stage_trace.record_terminal(result.stage.clone());
+    Ok(result)
 }
 
 fn validate_prompt(prompt: &str) -> Result<(), FunctionCallError> {
@@ -318,59 +373,144 @@ async fn wait_for_worker_cleanup(
     }
 }
 
-fn terminal_output(
-    status: AgentStatus,
+enum StageCompletion {
+    Worker(AgentStatus),
+    Cancelled,
+    TimedOut,
+}
+
+enum TerminalValue {
+    Value(Value),
+    Invalid(String),
+    TooLarge,
+}
+
+fn apply_terminal_completion(
+    result: &mut WorkflowRunResult,
+    completion: StageCompletion,
     schema_constrained: bool,
-) -> Result<(WorkflowRunStatus, Value), FunctionCallError> {
-    match status {
-        AgentStatus::Completed(message) => {
-            let message = message.unwrap_or_default();
-            bounded_terminal_value(message, schema_constrained)?.map_or_else(
-                || Ok((WorkflowRunStatus::OutputTooLarge, Value::Null)),
-                |output| Ok((WorkflowRunStatus::Completed, output)),
-            )
+) {
+    let result = &mut result.stage;
+    match completion {
+        StageCompletion::Cancelled => {
+            result.status = StageStatus::Cancelled;
+            result.error = Some("workflow stage was cancelled".to_string());
         }
-        AgentStatus::Interrupted => Ok((WorkflowRunStatus::Interrupted, Value::Null)),
-        AgentStatus::Errored(message) => {
-            bounded_terminal_value(message, /*parse_json*/ false)?.map_or_else(
-                || Ok((WorkflowRunStatus::OutputTooLarge, Value::Null)),
-                |output| Ok((WorkflowRunStatus::Errored, output)),
-            )
+        StageCompletion::TimedOut => {
+            result.status = StageStatus::TimedOut;
+            result.error = Some(format!(
+                "workflow stage exceeded its deadline {}",
+                result.deadline_at_unix_ms
+            ));
         }
-        AgentStatus::Shutdown => Ok((WorkflowRunStatus::Shutdown, Value::Null)),
-        AgentStatus::NotFound => Ok((WorkflowRunStatus::NotFound, Value::Null)),
-        AgentStatus::PendingInit | AgentStatus::Running => Err(FunctionCallError::Fatal(
-            "workflow.run attempted to collect a non-terminal worker".to_string(),
-        )),
+        StageCompletion::Worker(status) => {
+            apply_worker_terminal_status(result, status, schema_constrained)
+        }
     }
 }
 
-fn bounded_terminal_value(
-    message: String,
-    parse_json: bool,
-) -> Result<Option<Value>, FunctionCallError> {
+fn apply_worker_terminal_status(
+    result: &mut StageResult,
+    status: AgentStatus,
+    schema_constrained: bool,
+) {
+    match status {
+        AgentStatus::Completed(message) => {
+            let message = message.unwrap_or_default();
+            match bounded_terminal_value(message, schema_constrained) {
+                TerminalValue::Value(output) => {
+                    result.status = StageStatus::Completed;
+                    result.output_claim = Some(output);
+                }
+                TerminalValue::Invalid(error) => {
+                    result.status = StageStatus::InvalidOutput;
+                    result.error = Some(error);
+                }
+                TerminalValue::TooLarge => record_output_bound_violation(result),
+            }
+        }
+        AgentStatus::Interrupted => {
+            result.status = StageStatus::WorkerFailed;
+            result.error = Some("workflow worker was interrupted".to_string());
+        }
+        AgentStatus::Errored(message) => {
+            match bounded_terminal_value(message.clone(), /*parse_json*/ false) {
+                TerminalValue::Value(output) => result.output_claim = Some(output),
+                TerminalValue::TooLarge => record_output_bound_violation(result),
+                TerminalValue::Invalid(_) => {}
+            }
+            if !matches!(result.status, StageStatus::BoundExceeded) {
+                result.status = StageStatus::WorkerFailed;
+                result.error = Some(message);
+            }
+        }
+        AgentStatus::Shutdown => {
+            result.status = StageStatus::WorkerFailed;
+            result.error = Some("workflow worker shut down before completion".to_string());
+        }
+        AgentStatus::NotFound => {
+            result.status = StageStatus::Crashed;
+            result.error = Some("workflow worker disappeared before completion".to_string());
+        }
+        AgentStatus::PendingInit | AgentStatus::Running => {
+            result.status = StageStatus::Crashed;
+            result.error = Some("workflow stage collected a non-terminal worker".to_string());
+        }
+    }
+}
+
+fn bounded_terminal_value(message: String, parse_json: bool) -> TerminalValue {
     if approx_token_count(&message) > WORKFLOW_VALUE_MAX_TOKENS {
-        return Ok(None);
+        return TerminalValue::TooLarge;
     }
     let value = if parse_json {
-        serde_json::from_str(&message).map_err(|err| {
-            FunctionCallError::RespondToModel(format!(
-                "workflow worker returned invalid schema-constrained JSON: {err}"
-            ))
-        })?
+        match serde_json::from_str(&message) {
+            Ok(value) => value,
+            Err(err) => {
+                return TerminalValue::Invalid(format!(
+                    "workflow worker returned invalid schema-constrained JSON: {err}"
+                ));
+            }
+        }
     } else {
         Value::String(message)
     };
-    let serialized = serde_json::to_string(&value).map_err(|err| {
-        FunctionCallError::Fatal(format!("failed to serialize workflow worker output: {err}"))
-    })?;
-    Ok((approx_token_count(&serialized) <= WORKFLOW_VALUE_MAX_TOKENS).then_some(value))
+    if approx_token_count(&value.to_string()) > WORKFLOW_VALUE_MAX_TOKENS {
+        TerminalValue::TooLarge
+    } else {
+        TerminalValue::Value(value)
+    }
+}
+
+fn record_output_bound_violation(result: &mut StageResult) {
+    result.status = StageStatus::BoundExceeded;
+    result.policy_violations.push("returned_bytes".to_string());
+    result.error = Some(format!(
+        "workflow worker output exceeded the {WORKFLOW_VALUE_MAX_TOKENS} token bound"
+    ));
+}
+
+fn workflow_context_mode_name(mode: WorkflowContextMode) -> &'static str {
+    match mode {
+        WorkflowContextMode::Fresh => "fresh",
+        WorkflowContextMode::All => "all",
+        WorkflowContextMode::LastN => "last_n",
+    }
+}
+
+fn unix_time_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 fn workflow_run_spec() -> ToolSpec {
     let parameters: JsonSchema = serde_json::from_value(json!({
         "type": "object",
         "properties": {
+            "stage_id": { "type": "string" },
             "prompt": { "type": "string" },
             "context": {
                 "type": "object",
@@ -402,14 +542,25 @@ fn workflow_run_spec() -> ToolSpec {
             output_schema: Some(json!({
                 "type": "object",
                 "properties": {
-                    "worker_id": { "type": "string" },
-                    "thread_id": { "type": "string" },
-                    "status": { "type": "string", "enum": ["completed", "interrupted", "errored", "shutdown", "not_found", "output_too_large"] },
-                    "output": {},
+                    "run_id": { "type": "string" },
+                    "stage_id": { "type": "string" },
+                    "invocation_id": { "type": "string" },
+                    "parent_invocation_id": { "type": ["string", "null"] },
+                    "attempt": { "type": "integer" },
+                    "reserved_at_unix_ms": { "type": "integer" },
+                    "started_at_unix_ms": { "type": ["integer", "null"] },
+                    "finished_at_unix_ms": { "type": ["integer", "null"] },
+                    "deadline_at_unix_ms": { "type": "integer" },
+                    "status": { "type": "string", "enum": ["completed", "invalid_output", "timed_out", "cancelled", "crashed", "worker_failed", "bound_exceeded", "interrupted"] },
+                    "output_claim": {},
                     "usage": { "type": "object" },
-                    "effective_settings": { "type": "object" }
+                    "effective_settings": { "type": "object" },
+                    "context_manifest": { "type": "object" },
+                    "tool_evidence": { "type": "array", "items": { "type": "string" } },
+                    "policy_violations": { "type": "array", "items": { "type": "string" } },
+                    "error": { "type": ["string", "null"] }
                 },
-                "required": ["worker_id", "thread_id", "status", "output", "usage", "effective_settings"],
+                "required": ["run_id", "stage_id", "invocation_id", "parent_invocation_id", "attempt", "reserved_at_unix_ms", "started_at_unix_ms", "finished_at_unix_ms", "deadline_at_unix_ms", "status", "output_claim", "usage", "effective_settings", "context_manifest", "tool_evidence", "policy_violations", "error"],
                 "additionalProperties": false
             })),
         })],

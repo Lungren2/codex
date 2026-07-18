@@ -11,6 +11,7 @@ use crate::model::InferenceCallId;
 use crate::model::McpCallId;
 use crate::model::ModelVisibleCallId;
 use crate::model::RolloutStatus;
+use crate::model::StageResult;
 use crate::model::ToolCallId;
 use crate::model::ToolCallKind;
 use crate::model::ToolCallSummary;
@@ -184,6 +185,16 @@ pub enum RawTraceEventPayload {
         status: CodeCellRuntimeStatus,
         response_payload: Option<RawPayloadRef>,
     },
+    /// Host reservation written before a workflow worker can start inference.
+    StageReserved {
+        result: StageResult,
+        /// Runtime-local code cell that invoked this stage.
+        parent_runtime_cell_id: Option<String>,
+    },
+    /// Exactly one terminal envelope for a previously reserved stage.
+    StageCompleted {
+        result: StageResult,
+    },
     CompactionRequestStarted {
         compaction_id: CompactionId,
         compaction_request_id: CompactionRequestId,
@@ -246,6 +257,8 @@ impl RawTraceEventPayload {
             | RawTraceEventPayload::CodexTurnEnded { .. }
             | RawTraceEventPayload::CompactionRequestFailed { .. }
             | RawTraceEventPayload::CodeCellStarted { .. }
+            | RawTraceEventPayload::StageReserved { .. }
+            | RawTraceEventPayload::StageCompleted { .. }
             | RawTraceEventPayload::McpToolCallCorrelationAssigned { .. }
             | RawTraceEventPayload::AgentResultObserved {
                 carried_payload: None,

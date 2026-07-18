@@ -5,10 +5,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
+use codex_code_mode_protocol::RuntimeBounds;
 use serde_json::Value as JsonValue;
 use tokio::sync::Mutex;
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -49,17 +52,41 @@ struct Inner<D: SessionRuntimeDelegate> {
     delegate: Arc<D>,
     task_failure_handler: Option<TaskFailureHandler>,
     next_cell_id: AtomicU64,
+    admitted_cells: AtomicU64,
+    admitted_source_bytes: AtomicUsize,
+    nested_tool_calls: AtomicU64,
+    nested_tool_slots: Arc<Semaphore>,
+    bounds: RuntimeBounds,
+    deadline: tokio::time::Instant,
 }
 
 impl<D: SessionRuntimeDelegate> SessionRuntime<D> {
     pub(crate) fn new(delegate: Arc<D>) -> Self {
-        Self::new_with_task_failure_handler(delegate, /*task_failure_handler*/ None)
+        Self::new_with_bounds_and_task_failure_handler(
+            delegate,
+            RuntimeBounds::default(),
+            /*task_failure_handler*/ None,
+        )
     }
 
     pub(crate) fn new_with_task_failure_handler(
         delegate: Arc<D>,
         task_failure_handler: Option<TaskFailureHandler>,
     ) -> Self {
+        Self::new_with_bounds_and_task_failure_handler(
+            delegate,
+            RuntimeBounds::default(),
+            task_failure_handler,
+        )
+    }
+
+    fn new_with_bounds_and_task_failure_handler(
+        delegate: Arc<D>,
+        bounds: RuntimeBounds,
+        task_failure_handler: Option<TaskFailureHandler>,
+    ) -> Self {
+        let deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_millis(bounds.max_runtime_ms);
         Self {
             inner: Arc::new(Inner {
                 stored_values: Mutex::new(HashMap::new()),
@@ -69,6 +96,14 @@ impl<D: SessionRuntimeDelegate> SessionRuntime<D> {
                 delegate,
                 task_failure_handler,
                 next_cell_id: AtomicU64::new(1),
+                admitted_cells: AtomicU64::new(0),
+                admitted_source_bytes: AtomicUsize::new(0),
+                nested_tool_calls: AtomicU64::new(0),
+                nested_tool_slots: Arc::new(Semaphore::new(
+                    bounds.max_concurrent_nested_tool_calls,
+                )),
+                bounds,
+                deadline,
             }),
         }
     }
@@ -81,6 +116,35 @@ impl<D: SessionRuntimeDelegate> SessionRuntime<D> {
         if self.inner.shutdown_token.is_cancelled() {
             return Err(Error::ShuttingDown);
         }
+        if tokio::time::Instant::now() >= self.inner.deadline {
+            return Err(Error::BoundExceeded(
+                "code-mode session exceeded its immutable deadline".to_string(),
+            ));
+        }
+        self.inner
+            .admitted_cells
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < self.inner.bounds.max_cells).then_some(count + 1)
+            })
+            .map_err(|_| {
+                Error::BoundExceeded(format!(
+                    "code-mode session exceeded its {} cell limit",
+                    self.inner.bounds.max_cells
+                ))
+            })?;
+        self.inner
+            .admitted_source_bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(request.source.len())
+                    .filter(|total| *total <= self.inner.bounds.max_source_bytes)
+            })
+            .map_err(|used| {
+                Error::BoundExceeded(format!(
+                    "code-mode session admitted {used} source bytes before this {} byte cell; maximum is {} bytes",
+                    request.source.len(),
+                    self.inner.bounds.max_source_bytes
+                ))
+            })?;
         let cell_id = self.allocate_cell_id()?;
         let initial_event = self
             .start_cell(cell_id.clone(), request, initial_observe_mode)
@@ -171,7 +235,15 @@ impl<D: SessionRuntimeDelegate> SessionRuntime<D> {
         if cells.contains_key(&cell_id) {
             return Err(Error::DuplicateCell(cell_id));
         }
+        if cells.len() >= self.inner.bounds.max_concurrent_cells {
+            return Err(Error::BoundExceeded(format!(
+                "code-mode session exceeded its {} concurrent cell limit",
+                self.inner.bounds.max_concurrent_cells
+            )));
+        }
         let cell_state = Arc::new(CellState::new(self.inner.shutdown_token.child_token()));
+        let deadline_token = cell_state.cancellation_token();
+        let deadline = self.inner.deadline;
         let (handle, initial_event, task) = CellActor::prepare(
             request,
             stored_values,
@@ -182,6 +254,12 @@ impl<D: SessionRuntimeDelegate> SessionRuntime<D> {
         )
         .map_err(Error::Runtime)?;
         cells.insert(cell_id.clone(), handle);
+        self.inner.cell_tasks.spawn(async move {
+            tokio::select! {
+                _ = deadline_token.cancelled() => {}
+                () = tokio::time::sleep_until(deadline) => deadline_token.cancel(),
+            }
+        });
         let task = self.inner.cell_tasks.spawn(task);
         if let Some(task_failure_handler) = self.inner.task_failure_handler.clone() {
             let failed_cell_id = cell_id.clone();
@@ -244,18 +322,47 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
         cancellation_token: CancellationToken,
     ) -> Result<JsonValue, String> {
         self.inner
-            .delegate
-            .invoke_tool(
+            .nested_tool_calls
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < self.inner.bounds.max_nested_tool_calls).then_some(count + 1)
+            })
+            .map_err(|_| {
+                format!(
+                    "code-mode session exceeded its {} nested tool call limit",
+                    self.inner.bounds.max_nested_tool_calls
+                )
+            })?;
+        let _nested_tool_slot = Arc::clone(&self.inner.nested_tool_slots)
+            .try_acquire_owned()
+            .map_err(|_| {
+                format!(
+                    "code-mode session exceeded its {} concurrent nested tool call limit",
+                    self.inner.bounds.max_concurrent_nested_tool_calls
+                )
+            })?;
+        let invocation = NestedToolCall {
+            cell_id: self.cell_id.clone(),
+            runtime_tool_call_id: invocation.id,
+            tool_name: invocation.name,
+            tool_kind: invocation.kind,
+            input: invocation.input,
+        };
+        tokio::select! {
+            result = self.inner.delegate.invoke_tool(
                 NestedToolCall {
-                    cell_id: self.cell_id.clone(),
-                    runtime_tool_call_id: invocation.id,
-                    tool_name: invocation.name,
-                    tool_kind: invocation.kind,
+                    cell_id: invocation.cell_id,
+                    runtime_tool_call_id: invocation.runtime_tool_call_id,
+                    tool_name: invocation.tool_name,
+                    tool_kind: invocation.tool_kind,
                     input: invocation.input,
                 },
-                cancellation_token,
-            )
-            .await
+                cancellation_token.clone(),
+            ) => result,
+            () = tokio::time::sleep_until(self.inner.deadline) => {
+                cancellation_token.cancel();
+                Err("code-mode session exceeded its immutable deadline".to_string())
+            }
+        }
     }
 
     async fn notify(
@@ -278,6 +385,11 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
         cell_state: Arc<CellState>,
     ) -> CompletionCommit {
         let cancellation_token = cell_state.cancellation_token();
+        let event = bounded_completion_event(
+            event,
+            pending_initial_yield_items.as_deref(),
+            self.inner.bounds.max_returned_bytes,
+        );
         let mut stored_values = tokio::select! {
             biased;
             _ = cancellation_token.cancelled() => {
@@ -285,6 +397,21 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
             }
             stored_values = self.inner.stored_values.lock() => stored_values,
         };
+        let mut projected_values = stored_values.clone();
+        projected_values.extend(stored_value_writes.clone());
+        if serialized_stored_bytes(&projected_values) > self.inner.bounds.max_stored_bytes {
+            return cell_state.commit_completion(
+                CellEvent::Completed {
+                    content_items: Vec::new(),
+                    error_text: Some(format!(
+                        "code-mode session exceeded its {} stored byte limit",
+                        self.inner.bounds.max_stored_bytes
+                    )),
+                },
+                pending_initial_yield_items,
+                || {},
+            );
+        }
         cell_state.commit_completion(event, pending_initial_yield_items, || {
             stored_values.extend(stored_value_writes);
         })
@@ -306,6 +433,43 @@ fn actor_error(cell_id: &CellId, error: CellError) -> Error {
         CellError::AlreadyTerminating => Error::AlreadyTerminating(cell_id.clone()),
         CellError::Closed => Error::ClosedCell(cell_id.clone()),
     }
+}
+
+fn bounded_completion_event(
+    event: CellEvent,
+    pending_initial_yield_items: Option<&[OutputItem]>,
+    max_returned_bytes: usize,
+) -> CellEvent {
+    let returned_bytes = pending_initial_yield_items.map_or(0, output_items_bytes)
+        + match &event {
+            CellEvent::Yielded { content_items }
+            | CellEvent::Completed { content_items, .. }
+            | CellEvent::Terminated { content_items }
+            | CellEvent::Pending { content_items, .. } => output_items_bytes(content_items),
+        };
+    if returned_bytes <= max_returned_bytes {
+        return event;
+    }
+    CellEvent::Completed {
+        content_items: Vec::new(),
+        error_text: Some(format!(
+            "code-mode cell returned {returned_bytes} bytes; maximum is {max_returned_bytes} bytes"
+        )),
+    }
+}
+
+fn output_items_bytes(items: &[OutputItem]) -> usize {
+    items
+        .iter()
+        .map(|item| match item {
+            OutputItem::Text { text } => text.len(),
+            OutputItem::Image { image_url, .. } => image_url.len(),
+        })
+        .sum()
+}
+
+fn serialized_stored_bytes(values: &HashMap<String, JsonValue>) -> usize {
+    serde_json::to_vec(values).map_or(usize::MAX, |serialized| serialized.len())
 }
 
 #[cfg(test)]
