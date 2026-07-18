@@ -32,6 +32,7 @@ impl CodeModeExecuteHandler {
         turn: std::sync::Arc<crate::session::turn_context::TurnContext>,
         call_id: String,
         code: String,
+        cancellation_token: tokio_util::sync::CancellationToken,
     ) -> Result<FunctionToolOutput, FunctionCallError> {
         let args =
             codex_code_mode::parse_exec_source(&code).map_err(FunctionCallError::RespondToModel)?;
@@ -68,10 +69,23 @@ impl CodeModeExecuteHandler {
             .services
             .code_mode_service
             .mark_cell_ready_for_dispatch(&cell_id);
-        let response = started_cell
-            .initial_response()
-            .await
-            .map_err(FunctionCallError::RespondToModel)?;
+        let cell_id_for_cancellation = cell_id.clone();
+        let response = tokio::select! {
+            response = started_cell.initial_response() => {
+                response.map_err(FunctionCallError::RespondToModel)?
+            }
+            _ = cancellation_token.cancelled() => {
+                exec.session
+                    .services
+                    .code_mode_service
+                    .terminate(cell_id_for_cancellation)
+                    .await
+                    .map_err(FunctionCallError::RespondToModel)?;
+                return Err(FunctionCallError::RespondToModel(
+                    "code mode execution cancelled".to_string(),
+                ));
+            }
+        };
         // Record the raw runtime boundary. The model-visible custom-tool output
         // is produced by `handle_runtime_response` and later linked through
         // `CodeCell.output_item_ids` in the reduced trace.
@@ -83,7 +97,8 @@ impl CodeModeExecuteHandler {
             exec.session
                 .services
                 .code_mode_service
-                .finish_cell_dispatch(&cell_id);
+                .finish_cell_dispatch(&cell_id)
+                .await;
         }
         exec.session.services.elicitations.wait_until_clear().await;
         handle_runtime_response(&exec, response, args.max_output_tokens, started_at)
@@ -117,12 +132,13 @@ impl CodeModeExecuteHandler {
             call_id,
             tool_name,
             payload,
+            cancellation_token,
             ..
         } = invocation;
 
         match payload {
             ToolPayload::Custom { input } if is_exec_tool_name(&tool_name) => self
-                .execute(session, turn, call_id, input)
+                .execute(session, turn, call_id, input, cancellation_token)
                 .await
                 .map(boxed_tool_output),
             _ => Err(FunctionCallError::RespondToModel(format!(
@@ -135,5 +151,9 @@ impl CodeModeExecuteHandler {
 impl CoreToolRuntime for CodeModeExecuteHandler {
     fn matches_kind(&self, payload: &ToolPayload) -> bool {
         matches!(payload, ToolPayload::Custom { .. })
+    }
+
+    fn waits_for_runtime_cancellation(&self) -> bool {
+        true
     }
 }
