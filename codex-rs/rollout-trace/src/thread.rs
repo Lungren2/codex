@@ -117,6 +117,14 @@ impl ThreadTraceContext {
         }
     }
 
+    /// Reopens the unfinished trace for a resumed session and recovers its stages.
+    pub fn resume_or_disabled(metadata: ThreadStartedTraceMetadata) -> anyhow::Result<Self> {
+        let Some(root) = std::env::var_os(CODEX_ROLLOUT_TRACE_ROOT_ENV) else {
+            return Ok(Self::disabled());
+        };
+        resume_in_root(PathBuf::from(root).as_path(), metadata)
+    }
+
     /// Starts a root trace in a known directory.
     ///
     /// This is public for tests that need replayable trace bundles without
@@ -156,8 +164,8 @@ impl ThreadTraceContext {
 
     /// Starts a fresh child thread in this context's rollout tree.
     ///
-    /// Callers should use [`ThreadTraceContext::disabled`] for resumed children:
-    /// reusing the parent trace would emit a duplicate `ThreadStarted` event
+    /// Resumed children must reopen their existing bundle instead: reusing the
+    /// live parent context here would emit a duplicate `ThreadStarted` event
     /// for an existing thread id and make the bundle unreplayable.
     pub fn start_child_thread_trace_or_disabled(
         &self,
@@ -441,6 +449,23 @@ fn start_root_in_root(
 
     debug!("recording rollout trace at {}", bundle_dir.display());
     Ok(ThreadTraceContext::start(writer, thread_id, metadata))
+}
+
+fn resume_in_root(
+    root: &Path,
+    metadata: ThreadStartedTraceMetadata,
+) -> anyhow::Result<ThreadTraceContext> {
+    if let Some(recovered) = crate::recovery::recover_latest(root, &metadata.thread_id)? {
+        debug!("resumed rollout trace for {}", metadata.thread_id);
+        return Ok(ThreadTraceContext {
+            state: ThreadTraceContextState::Enabled(EnabledThreadTraceContext {
+                writer: Arc::new(recovered.writer),
+                root_thread_id: recovered.root_thread_id,
+                thread_id: metadata.thread_id,
+            }),
+        });
+    }
+    start_root_in_root(root, metadata)
 }
 
 fn record_thread_started(

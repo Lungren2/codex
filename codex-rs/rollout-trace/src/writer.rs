@@ -1,5 +1,6 @@
 //! Hot-path trace bundle writer.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::fs::OpenOptions;
 use std::io::BufWriter;
@@ -21,6 +22,8 @@ use crate::bundle::PAYLOADS_DIR_NAME;
 use crate::bundle::RAW_EVENT_LOG_FILE_NAME;
 use crate::bundle::TraceBundleManifest;
 use crate::model::AgentThreadId;
+use crate::model::StageResult;
+use crate::model::StageStatus;
 use crate::payload::RawPayloadKind;
 use crate::payload::RawPayloadRef;
 use crate::raw_event::RAW_TRACE_EVENT_SCHEMA_VERSION;
@@ -44,6 +47,15 @@ struct TraceWriterInner {
     event_log: BufWriter<File>,
     next_seq: u64,
     next_payload_ordinal: u64,
+    stage_attempts: BTreeMap<(String, String), u32>,
+    outstanding_stages: BTreeMap<String, OutstandingStage>,
+    rollout_ended: bool,
+}
+
+#[derive(Debug, Clone)]
+struct OutstandingStage {
+    context: RawTraceEventContext,
+    result: StageResult,
 }
 
 impl TraceWriter {
@@ -78,8 +90,201 @@ impl TraceWriter {
                 event_log: BufWriter::new(event_log),
                 next_seq: 1,
                 next_payload_ordinal: 1,
+                stage_attempts: BTreeMap::new(),
+                outstanding_stages: BTreeMap::new(),
+                rollout_ended: false,
             }),
         })
+    }
+
+    /// Reopens an interrupted trace bundle without rewriting its identity.
+    pub(crate) fn open(bundle_dir: impl AsRef<Path>) -> Result<Self> {
+        let bundle_dir = bundle_dir.as_ref();
+        let manifest: TraceBundleManifest =
+            serde_json::from_reader(File::open(bundle_dir.join(MANIFEST_FILE_NAME))?)
+                .with_context(|| {
+                    format!("read {}", bundle_dir.join(MANIFEST_FILE_NAME).display())
+                })?;
+        let event_log_path = bundle_dir.join(RAW_EVENT_LOG_FILE_NAME);
+        let mut next_seq = 1;
+        let mut stage_attempts: BTreeMap<(String, String), u32> = BTreeMap::new();
+        let mut outstanding_stages = BTreeMap::new();
+        let mut rollout_ended = false;
+        let event_log_bytes = std::fs::read(&event_log_path)?;
+        let complete_len = event_log_bytes
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |index| index + 1);
+        let complete_event_log = std::str::from_utf8(&event_log_bytes[..complete_len])?;
+        for line in complete_event_log.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let event: RawTraceEvent = serde_json::from_str(line)
+                .with_context(|| format!("parse {}", event_log_path.display()))?;
+            next_seq = next_seq.max(event.seq.saturating_add(1));
+            match &event.payload {
+                RawTraceEventPayload::StageReserved { result, .. } => {
+                    let key = (result.run_id.clone(), result.stage_id.clone());
+                    stage_attempts
+                        .entry(key)
+                        .and_modify(|attempt| *attempt = (*attempt).max(result.attempt))
+                        .or_insert(result.attempt);
+                    outstanding_stages.insert(
+                        result.invocation_id.clone(),
+                        OutstandingStage {
+                            context: RawTraceEventContext {
+                                thread_id: event.thread_id.clone(),
+                                codex_turn_id: event.codex_turn_id.clone(),
+                            },
+                            result: result.clone(),
+                        },
+                    );
+                }
+                RawTraceEventPayload::StageCompleted { result } => {
+                    outstanding_stages.remove(&result.invocation_id);
+                }
+                RawTraceEventPayload::RolloutEnded { .. } => rollout_ended = true,
+                _ => {}
+            }
+        }
+        if complete_len != event_log_bytes.len() {
+            OpenOptions::new()
+                .write(true)
+                .open(&event_log_path)?
+                .set_len(u64::try_from(complete_len)?)?;
+        }
+        let payloads_dir = bundle_dir.join(PAYLOADS_DIR_NAME);
+        let next_payload_ordinal = next_payload_ordinal(&payloads_dir)?;
+        let event_log = OpenOptions::new().append(true).open(&event_log_path)?;
+        Ok(Self {
+            inner: Mutex::new(TraceWriterInner {
+                manifest,
+                payloads_dir,
+                event_log: BufWriter::new(event_log),
+                next_seq,
+                next_payload_ordinal,
+                stage_attempts,
+                outstanding_stages,
+                rollout_ended,
+            }),
+        })
+    }
+
+    pub(crate) fn rollout_ended(&self) -> bool {
+        self.lock_inner().rollout_ended
+    }
+
+    /// Appends and syncs a reservation while assigning its monotonic attempt.
+    pub(crate) fn reserve_stage(
+        &self,
+        context: RawTraceEventContext,
+        mut result: StageResult,
+        parent_runtime_cell_id: Option<String>,
+    ) -> Result<StageResult> {
+        let mut inner = self.lock_inner();
+        anyhow::ensure!(
+            matches!(result.status, StageStatus::Reserved),
+            "stage reservation is not reserved"
+        );
+        anyhow::ensure!(
+            result.finished_at_unix_ms.is_none(),
+            "stage reservation is already finished"
+        );
+        let key = (result.run_id.clone(), result.stage_id.clone());
+        let attempt = inner
+            .stage_attempts
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
+            .context("workflow stage attempt counter exhausted")?;
+        result.attempt = attempt;
+        append_locked(
+            &mut inner,
+            context.clone(),
+            RawTraceEventPayload::StageReserved {
+                result: result.clone(),
+                parent_runtime_cell_id,
+            },
+            /*durable*/ true,
+        )?;
+        inner.stage_attempts.insert(key, attempt);
+        inner.outstanding_stages.insert(
+            result.invocation_id.clone(),
+            OutstandingStage {
+                context,
+                result: result.clone(),
+            },
+        );
+        Ok(result)
+    }
+
+    /// Appends and syncs exactly one terminal result for a reservation.
+    pub(crate) fn complete_stage(
+        &self,
+        context: RawTraceEventContext,
+        result: StageResult,
+    ) -> Result<()> {
+        anyhow::ensure!(result.status.is_terminal(), "stage result is not terminal");
+        anyhow::ensure!(
+            result.finished_at_unix_ms.is_some(),
+            "terminal stage result has no finish time"
+        );
+        let mut inner = self.lock_inner();
+        let reserved = inner
+            .outstanding_stages
+            .get(&result.invocation_id)
+            .context("stage reservation is missing or already terminal")?;
+        anyhow::ensure!(
+            reserved.result.run_id == result.run_id
+                && reserved.result.stage_id == result.stage_id
+                && reserved.result.invocation_id == result.invocation_id
+                && reserved.result.parent_invocation_id == result.parent_invocation_id
+                && reserved.result.attempt == result.attempt
+                && reserved.result.reserved_at_unix_ms == result.reserved_at_unix_ms
+                && reserved.result.started_at_unix_ms == result.started_at_unix_ms
+                && reserved.result.deadline_at_unix_ms == result.deadline_at_unix_ms
+                && reserved.result.effective_settings == result.effective_settings
+                && reserved.result.context_manifest == result.context_manifest,
+            "terminal stage identity does not match its reservation"
+        );
+        append_locked(
+            &mut inner,
+            context,
+            RawTraceEventPayload::StageCompleted {
+                result: result.clone(),
+            },
+            /*durable*/ true,
+        )?;
+        inner.outstanding_stages.remove(&result.invocation_id);
+        Ok(())
+    }
+
+    /// Durably closes reservations left by a killed process before new work starts.
+    pub(crate) fn recover_abandoned_stages(&self) -> Result<()> {
+        let mut inner = self.lock_inner();
+        let abandoned = inner
+            .outstanding_stages
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for mut stage in abandoned {
+            stage.result.status = StageStatus::Interrupted;
+            stage.result.finished_at_unix_ms = Some(unix_time_ms());
+            stage.result.error =
+                Some("workflow stage was abandoned by process restart".to_string());
+            append_locked(
+                &mut inner,
+                stage.context,
+                RawTraceEventPayload::StageCompleted {
+                    result: stage.result.clone(),
+                },
+                /*durable*/ true,
+            )?;
+            inner.outstanding_stages.remove(&stage.result.invocation_id);
+        }
+        Ok(())
     }
 
     /// Writes a JSON payload file and returns its reduced-state reference.
@@ -117,20 +322,7 @@ impl TraceWriter {
         payload: RawTraceEventPayload,
     ) -> Result<RawTraceEvent> {
         let mut inner = self.lock_inner();
-        let event = RawTraceEvent {
-            schema_version: RAW_TRACE_EVENT_SCHEMA_VERSION,
-            seq: inner.next_seq,
-            wall_time_unix_ms: unix_time_ms(),
-            rollout_id: inner.manifest.rollout_id.clone(),
-            thread_id: context.thread_id,
-            codex_turn_id: context.codex_turn_id,
-            payload,
-        };
-        inner.next_seq += 1;
-        serde_json::to_writer(&mut inner.event_log, &event)?;
-        inner.event_log.write_all(b"\n")?;
-        inner.event_log.flush()?;
-        Ok(event)
+        append_locked(&mut inner, context, payload, /*durable*/ false)
     }
 
     fn lock_inner(&self) -> MutexGuard<'_, TraceWriterInner> {
@@ -139,6 +331,49 @@ impl TraceWriter {
         // we are trying to debug.
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn append_locked(
+    inner: &mut TraceWriterInner,
+    context: RawTraceEventContext,
+    payload: RawTraceEventPayload,
+    durable: bool,
+) -> Result<RawTraceEvent> {
+    let event = RawTraceEvent {
+        schema_version: RAW_TRACE_EVENT_SCHEMA_VERSION,
+        seq: inner.next_seq,
+        wall_time_unix_ms: unix_time_ms(),
+        rollout_id: inner.manifest.rollout_id.clone(),
+        thread_id: context.thread_id,
+        codex_turn_id: context.codex_turn_id,
+        payload,
+    };
+    serde_json::to_writer(&mut inner.event_log, &event)?;
+    inner.event_log.write_all(b"\n")?;
+    inner.event_log.flush()?;
+    inner.next_seq = inner.next_seq.saturating_add(1);
+    if matches!(&event.payload, RawTraceEventPayload::RolloutEnded { .. }) {
+        inner.rollout_ended = true;
+    }
+    if durable {
+        inner.event_log.get_ref().sync_data()?;
+    }
+    Ok(event)
+}
+
+fn next_payload_ordinal(payloads_dir: &Path) -> Result<u64> {
+    let mut next = 1;
+    for entry in std::fs::read_dir(payloads_dir)? {
+        let path = entry?.path();
+        if let Some(ordinal) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.parse::<u64>().ok())
+        {
+            next = next.max(ordinal.saturating_add(1));
+        }
+    }
+    Ok(next)
 }
 
 fn write_json_file(path: &Path, value: &impl Serialize) -> Result<()> {

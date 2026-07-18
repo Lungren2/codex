@@ -521,6 +521,7 @@ impl Session {
         let multi_agent_version = multi_agent_version.map(OnceLock::from).unwrap_or_default();
         let initial_multi_agent_version = multi_agent_version.get().copied();
 
+        let is_resumed_session = matches!(&initial_history, InitialHistory::Resumed(_));
         let thread_id = match &initial_history {
             InitialHistory::New | InitialHistory::Cleared | InitialHistory::Forked(_) => {
                 ThreadId::default()
@@ -739,7 +740,9 @@ impl Session {
                 approval_policy: session_configuration.approval_policy.value().to_string(),
                 sandbox_policy: format!("{:?}", session_configuration.sandbox_policy()),
             };
-            let rollout_thread_trace = if matches!(
+            let rollout_thread_trace = if is_resumed_session {
+                ThreadTraceContext::resume_or_disabled(trace_metadata)?
+            } else if matches!(
                 session_configuration.session_source,
                 SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
             ) {

@@ -16,6 +16,7 @@ mod payload;
 mod prompt_observation;
 mod protocol_event;
 mod raw_event;
+mod recovery;
 mod reducer;
 mod thread;
 mod tool_dispatch;

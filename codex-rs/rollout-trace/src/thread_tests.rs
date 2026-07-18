@@ -18,6 +18,8 @@ use crate::CompactionCheckpointTracePayload;
 use crate::ExecutionStatus;
 use crate::RawTraceEventPayload;
 use crate::RolloutStatus;
+use crate::StageResult;
+use crate::StageStatus;
 use crate::replay_bundle;
 
 #[test]
@@ -105,6 +107,51 @@ fn spawned_thread_start_appends_to_root_bundle() -> anyhow::Result<()> {
         ExecutionStatus::Completed
     );
     assert_eq!(replayed.raw_payloads.len(), 2);
+
+    Ok(())
+}
+
+#[test]
+fn resumed_session_durably_recovers_stage_and_preserves_attempt_sequence() -> anyhow::Result<()> {
+    let temp = TempDir::new()?;
+    let thread_id = ThreadId::new();
+    let thread_id_string = thread_id.to_string();
+    let thread_trace =
+        ThreadTraceContext::start_root_in_root_for_test(temp.path(), minimal_metadata(thread_id))?;
+    thread_trace.record_codex_turn_started("turn-1");
+    let cell_trace =
+        thread_trace.start_code_cell_trace("turn-1", "cell-1", "call-1", "tools.workflow.run({})");
+    let (stage_trace, first_reservation) =
+        cell_trace.reserve_stage(stage_result(&thread_id_string, "invocation-1", 500))?;
+    assert_eq!(first_reservation.attempt, 1);
+    drop(stage_trace);
+    drop(cell_trace);
+    drop(thread_trace);
+
+    let resumed_trace = resume_in_root(temp.path(), minimal_metadata(thread_id))?;
+    resumed_trace.record_codex_turn_started("turn-2");
+    let resumed_cell =
+        resumed_trace.start_code_cell_trace("turn-2", "cell-2", "call-2", "tools.workflow.run({})");
+    let (second_trace, mut second_reservation) =
+        resumed_cell.reserve_stage(stage_result(&thread_id_string, "invocation-2", 900))?;
+    assert_eq!(second_reservation.attempt, 2);
+    second_reservation.status = StageStatus::Completed;
+    second_reservation.finished_at_unix_ms = Some(700);
+    second_trace.record_terminal(second_reservation.clone())?;
+    assert!(
+        second_trace
+            .record_terminal(second_reservation)
+            .unwrap_err()
+            .to_string()
+            .contains("already recorded")
+    );
+
+    let replayed = replay_bundle(single_bundle_dir(temp.path())?)?;
+    let recovered = &replayed.stage_results["invocation-1"];
+    assert_eq!(recovered.status, StageStatus::Interrupted);
+    assert_eq!(recovered.attempt, 1);
+    assert_eq!(recovered.deadline_at_unix_ms, 500);
+    assert_eq!(replayed.stage_results["invocation-2"].attempt, 2);
 
     Ok(())
 }
@@ -237,6 +284,28 @@ fn minimal_metadata(thread_id: ThreadId) -> ThreadStartedTraceMetadata {
         provider_name: "test-provider".to_string(),
         approval_policy: "never".to_string(),
         sandbox_policy: "danger-full-access".to_string(),
+    }
+}
+
+fn stage_result(run_id: &str, invocation_id: &str, deadline_at_unix_ms: i64) -> StageResult {
+    StageResult {
+        run_id: run_id.to_string(),
+        stage_id: "stage".to_string(),
+        invocation_id: invocation_id.to_string(),
+        parent_invocation_id: None,
+        attempt: 0,
+        reserved_at_unix_ms: 100,
+        started_at_unix_ms: None,
+        finished_at_unix_ms: None,
+        deadline_at_unix_ms,
+        status: StageStatus::Reserved,
+        output_claim: None,
+        effective_settings: serde_json::json!({}),
+        context_manifest: serde_json::json!({}),
+        usage: serde_json::json!({}),
+        tool_evidence: Vec::new(),
+        policy_violations: Vec::new(),
+        error: None,
     }
 }
 

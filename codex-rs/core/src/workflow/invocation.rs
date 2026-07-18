@@ -42,6 +42,7 @@ const NAMESPACE: &str = "workflow";
 const TOOL_NAME: &str = "run";
 const WORKFLOW_VALUE_MAX_TOKENS: usize = 8_000;
 const WORKFLOW_STAGE_MAX_DURATION: Duration = Duration::from_secs(45 * 60);
+const WORKFLOW_WORKER_CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Deserialize)]
 struct WorkflowRunArgs {
@@ -197,6 +198,13 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
             ));
         }
     };
+    let source = thread_spawn_source(
+        session.thread_id,
+        &turn.session_source,
+        child_depth,
+        /*agent_role*/ None,
+        /*task_name*/ None,
+    )?;
     let reserved_at_unix_ms = unix_time_ms();
     let deadline = tokio::time::Instant::now() + WORKFLOW_STAGE_MAX_DURATION;
     let deadline_at_unix_ms = reserved_at_unix_ms
@@ -207,9 +215,9 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
             stage_id: args.stage_id.clone().unwrap_or_else(|| call_id.clone()),
             invocation_id: call_id.clone(),
             parent_invocation_id: None,
-            attempt: 1,
+            attempt: 0,
             reserved_at_unix_ms,
-            started_at_unix_ms: None,
+            started_at_unix_ms: Some(reserved_at_unix_ms),
             finished_at_unix_ms: None,
             deadline_at_unix_ms,
             status: StageStatus::Reserved,
@@ -222,28 +230,43 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
             error: None,
         },
     };
-    let stage_trace = session
+    let (stage_trace, reserved_stage) = session
         .services
         .rollout_thread_trace
         .code_cell_trace_context(turn.sub_id.clone(), parent_runtime_cell_id)
-        .reserve_stage(result.stage.clone());
-    result.stage.started_at_unix_ms = Some(unix_time_ms());
+        .reserve_stage(result.stage.clone())
+        .map_err(|err| {
+            FunctionCallError::Fatal(format!(
+                "workflow stage reservation persistence failed: {err:#}"
+            ))
+        })?;
+    result.stage = reserved_stage;
 
     let input = vec![UserInput::Text {
         text: args.prompt,
         text_elements: Vec::new(),
     }];
-    let source = thread_spawn_source(
-        session.thread_id,
-        &turn.session_source,
-        child_depth,
-        /*agent_role*/ None,
-        /*task_name*/ None,
-    )?;
-    let spawned = match session
-        .services
-        .agent_control
-        .spawn_workflow_worker(
+    let spawn_result = tokio::select! {
+        biased;
+        _ = cancellation_token.cancelled() => {
+            terminalize_signal(
+                &stage_trace,
+                &mut result,
+                StageCompletion::Cancelled,
+                args.output_schema.is_some(),
+            )?;
+            return Ok(result);
+        }
+        () = tokio::time::sleep_until(deadline) => {
+            terminalize_signal(
+                &stage_trace,
+                &mut result,
+                StageCompletion::TimedOut,
+                args.output_schema.is_some(),
+            )?;
+            return Ok(result);
+        }
+        spawned = session.services.agent_control.spawn_workflow_worker(
             config,
             input,
             args.output_schema.clone(),
@@ -254,15 +277,15 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
                 parent_thread_id: Some(session.thread_id),
                 environments: Some(turn.environments.to_selections()),
             },
-        )
-        .await
-    {
+        ) => spawned,
+    };
+    let spawned = match spawn_result {
         Ok(spawned) => spawned,
         Err(error) => {
             result.stage.status = StageStatus::WorkerFailed;
             result.stage.finished_at_unix_ms = Some(unix_time_ms());
             result.stage.error = Some(collab_spawn_error(error).to_string());
-            stage_trace.record_terminal(result.stage.clone());
+            persist_terminal(&stage_trace, &result.stage)?;
             return Ok(result);
         }
     };
@@ -271,18 +294,45 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
         .stage
         .tool_evidence
         .push(format!("worker:{thread_id}"));
-    let mut status_rx = match session
-        .services
-        .agent_control
-        .subscribe_status(thread_id)
-        .await
-    {
+    let status_result = tokio::select! {
+        biased;
+        _ = cancellation_token.cancelled() => {
+            terminalize_signal(
+                &stage_trace,
+                &mut result,
+                StageCompletion::Cancelled,
+                args.output_schema.is_some(),
+            )?;
+            let _ = tokio::time::timeout(
+                WORKFLOW_WORKER_CLEANUP_TIMEOUT,
+                session.services.agent_control.interrupt_agent(thread_id),
+            )
+            .await;
+            return Ok(result);
+        }
+        () = tokio::time::sleep_until(deadline) => {
+            terminalize_signal(
+                &stage_trace,
+                &mut result,
+                StageCompletion::TimedOut,
+                args.output_schema.is_some(),
+            )?;
+            let _ = tokio::time::timeout(
+                WORKFLOW_WORKER_CLEANUP_TIMEOUT,
+                session.services.agent_control.interrupt_agent(thread_id),
+            )
+            .await;
+            return Ok(result);
+        }
+        status = session.services.agent_control.subscribe_status(thread_id) => status,
+    };
+    let mut status_rx = match status_result {
         Ok(status_rx) => status_rx,
         Err(error) => {
             result.stage.status = StageStatus::Crashed;
             result.stage.finished_at_unix_ms = Some(unix_time_ms());
             result.stage.error = Some(collab_spawn_error(error).to_string());
-            stage_trace.record_terminal(result.stage.clone());
+            persist_terminal(&stage_trace, &result.stage)?;
             return Ok(result);
         }
     };
@@ -298,17 +348,34 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
                 }
             }
             _ = cancellation_token.cancelled() => {
-                let _ = session.services.agent_control.interrupt_agent(thread_id).await;
-                wait_for_worker_cleanup(&mut status_rx).await;
                 break StageCompletion::Cancelled;
             }
             () = tokio::time::sleep_until(deadline) => {
-                let _ = session.services.agent_control.interrupt_agent(thread_id).await;
-                wait_for_worker_cleanup(&mut status_rx).await;
                 break StageCompletion::TimedOut;
             }
         }
     };
+    if matches!(
+        &completion,
+        StageCompletion::Cancelled | StageCompletion::TimedOut
+    ) {
+        terminalize_signal(
+            &stage_trace,
+            &mut result,
+            completion,
+            args.output_schema.is_some(),
+        )?;
+        let _ = tokio::time::timeout(WORKFLOW_WORKER_CLEANUP_TIMEOUT, async {
+            let _ = session
+                .services
+                .agent_control
+                .interrupt_agent(thread_id)
+                .await;
+            wait_for_worker_cleanup(&mut status_rx).await
+        })
+        .await;
+        return Ok(result);
+    }
     result.stage.usage = serde_json::to_value(
         session
             .services
@@ -320,8 +387,30 @@ async fn run(invocation: ToolInvocation) -> Result<WorkflowRunResult, FunctionCa
     .unwrap_or_default();
     apply_terminal_completion(&mut result, completion, args.output_schema.is_some());
     result.stage.finished_at_unix_ms = Some(unix_time_ms());
-    stage_trace.record_terminal(result.stage.clone());
+    persist_terminal(&stage_trace, &result.stage)?;
     Ok(result)
+}
+
+fn persist_terminal(
+    stage_trace: &codex_rollout_trace::StageTraceContext,
+    result: &StageResult,
+) -> Result<(), FunctionCallError> {
+    stage_trace.record_terminal(result.clone()).map_err(|err| {
+        FunctionCallError::Fatal(format!(
+            "workflow stage terminal persistence failed: {err:#}"
+        ))
+    })
+}
+
+fn terminalize_signal(
+    stage_trace: &codex_rollout_trace::StageTraceContext,
+    result: &mut WorkflowRunResult,
+    completion: StageCompletion,
+    schema_constrained: bool,
+) -> Result<(), FunctionCallError> {
+    apply_terminal_completion(result, completion, schema_constrained);
+    result.stage.finished_at_unix_ms = Some(unix_time_ms());
+    persist_terminal(stage_trace, &result.stage)
 }
 
 fn validate_prompt(prompt: &str) -> Result<(), FunctionCallError> {

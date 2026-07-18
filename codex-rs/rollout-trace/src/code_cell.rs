@@ -6,8 +6,8 @@
 //! no-op capable handle through execution and waits.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 
 use codex_code_mode::RuntimeResponse;
 use serde::Serialize;
@@ -34,7 +34,7 @@ pub struct CodeCellTraceContext {
 #[derive(Clone, Debug)]
 pub struct StageTraceContext {
     cell: CodeCellTraceContext,
-    terminal_recorded: Arc<AtomicBool>,
+    terminal_recorded: Arc<Mutex<bool>>,
 }
 
 #[derive(Clone, Debug)]
@@ -142,37 +142,54 @@ impl CodeCellTraceContext {
     }
 
     /// Persists a stage reservation before worker inference can begin.
-    pub fn reserve_stage(&self, result: StageResult) -> StageTraceContext {
-        if let CodeCellTraceContextState::Enabled(context) = &self.state {
-            append_with_context_best_effort(
-                context,
-                RawTraceEventPayload::StageReserved {
-                    result,
-                    parent_runtime_cell_id: Some(context.runtime_cell_id.clone()),
-                },
-            );
-        }
-        StageTraceContext {
-            cell: self.clone(),
-            terminal_recorded: Arc::new(AtomicBool::new(false)),
-        }
+    pub fn reserve_stage(
+        &self,
+        result: StageResult,
+    ) -> anyhow::Result<(StageTraceContext, StageResult)> {
+        let CodeCellTraceContextState::Enabled(context) = &self.state else {
+            anyhow::bail!("authoritative rollout trace is disabled");
+        };
+        let result = context.writer.reserve_stage(
+            raw_event_context(context),
+            result,
+            Some(context.runtime_cell_id.clone()),
+        )?;
+        Ok((
+            StageTraceContext {
+                cell: self.clone(),
+                terminal_recorded: Arc::new(Mutex::new(false)),
+            },
+            result,
+        ))
     }
 }
 
 impl StageTraceContext {
     /// Persists the sole terminal envelope for this reserved stage.
-    pub fn record_terminal(&self, result: StageResult) {
-        if self
+    pub fn record_terminal(&self, result: StageResult) -> anyhow::Result<()> {
+        let mut terminal_recorded = self
             .terminal_recorded
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return;
-        }
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        anyhow::ensure!(
+            !*terminal_recorded,
+            "stage terminal result was already recorded"
+        );
         let CodeCellTraceContextState::Enabled(context) = &self.cell.state else {
-            return;
+            anyhow::bail!("authoritative rollout trace is disabled");
         };
-        append_with_context_best_effort(context, RawTraceEventPayload::StageCompleted { result });
+        context
+            .writer
+            .complete_stage(raw_event_context(context), result)?;
+        *terminal_recorded = true;
+        Ok(())
+    }
+}
+
+fn raw_event_context(context: &EnabledCodeCellTraceContext) -> RawTraceEventContext {
+    RawTraceEventContext {
+        thread_id: Some(context.thread_id.clone()),
+        codex_turn_id: Some(context.codex_turn_id.clone()),
     }
 }
 
