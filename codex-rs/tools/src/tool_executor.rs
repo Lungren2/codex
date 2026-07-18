@@ -31,6 +31,12 @@ pub enum ToolExposure {
     /// model tool while excluding it from the nested code-mode tool surface.
     DirectModelOnly,
 
+    /// Expose this tool only through the nested code-mode tool surface.
+    ///
+    /// The tool remains registered for dispatch, but is never included in the
+    /// model-visible direct tool list.
+    CodeModeOnly,
+
     /// Keep this tool registered for dispatch without exposing it to the model.
     Hidden,
 }

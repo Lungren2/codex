@@ -17,6 +17,7 @@
       <a href="phase-6-intent-resolution.html">6 · Intent</a>
       <a href="phase-7-mission-verification.html">7 · Mission verification</a>
       <a href="phase-8-quality-landing.html">8 · Quality and landing</a>
+      <a href="extensions.html">Post-baseline extensions</a>
     </nav>
 
     <h1>Agent-authored TypeScript workflow runtime</h1>
@@ -85,6 +86,44 @@ StageResult records every attempted transition</code></pre>
       </tbody>
     </table>
 
+    <h2>Post-baseline PR jump-offs</h2>
+    <p>
+      These are not additional baseline phases and are not executed by the bootstrap program. Once
+      phases 1–8 are reliable, each brief can seed an independent PR without changing the baseline
+      completion contract.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Direction</th>
+          <th>First PR boundary</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><a href="extension-1-task-capsules.html">Task capsules</a></td>
+          <td>Durable mutable task queue; one capsule runs one bounded workflow.</td>
+        </tr>
+        <tr>
+          <td><a href="extension-2-recursive-workflows.html">Recursive workflows</a></td>
+          <td>One parent may create one budget-inheriting child workflow.</td>
+        </tr>
+        <tr>
+          <td><a href="extension-3-reactive-blackboard.html">Reactive blackboard</a></td>
+          <td>Bounded append-only needs and artifacts; no autonomous scheduler.</td>
+        </tr>
+        <tr>
+          <td><a href="extension-4-capability-market.html">Capability market</a></td>
+          <td>Collect at most three typed proposals and select one deterministically.</td>
+        </tr>
+        <tr>
+          <td><a href="extension-5-portfolio-execution.html">Portfolio execution</a></td>
+          <td>Run two isolated candidates and select one; no automatic merge.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a href="extensions.html">Compare prerequisites and choose an experiment →</a></p>
+
     <h2>Bootstrap program</h2>
     <p>
       Until these primitives are first class,
@@ -133,8 +172,9 @@ D:\dev\codex-dev\bin\run-agent-workflow.ps1 --execute --run-id workflow-runtime-
     </ul>
 
     <p class="gate stop">
-      <strong>Deferred:</strong> visual workflow UI, automatic capability learning, generic DAG/DSL
-      authoring, distributed execution, automatic worktree merging, and automatic merge.
+      <strong>Deferred from the baseline:</strong> the linked extension experiments, visual workflow
+      UI, automatic capability learning, distributed execution, automatic worktree merging, and
+      automatic merge.
     </p>
   </body>
 </html>
