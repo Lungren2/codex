@@ -17,6 +17,10 @@ struct SpawnAgentThreadInheritance {
 /// unrepresentable.
 enum SpawnInitialInput {
     UserInput(Vec<UserInput>),
+    WorkflowUserInput {
+        items: Vec<UserInput>,
+        final_output_json_schema: Option<serde_json::Value>,
+    },
     InterAgentCommunication(InterAgentCommunication, AgentCommunicationContext),
 }
 
@@ -201,6 +205,27 @@ impl AgentControl {
         .await
     }
 
+    /// Spawn a workflow worker and submit its schema-constrained initial turn.
+    pub(crate) async fn spawn_workflow_worker(
+        &self,
+        config: Config,
+        initial_input: Vec<UserInput>,
+        final_output_json_schema: Option<serde_json::Value>,
+        session_source: SessionSource,
+        options: SpawnAgentOptions,
+    ) -> CodexResult<LiveAgent> {
+        Box::pin(self.spawn_agent_internal(
+            config,
+            SpawnInitialInput::WorkflowUserInput {
+                items: initial_input,
+                final_output_json_schema,
+            },
+            Some(session_source),
+            options,
+        ))
+        .await
+    }
+
     pub(crate) async fn spawn_agent_with_communication(
         &self,
         config: Config,
@@ -305,6 +330,7 @@ impl AgentControl {
         session_source: Option<SessionSource>,
         options: SpawnAgentOptions,
     ) -> CodexResult<LiveAgent> {
+        let workflow_worker = matches!(&initial_input, SpawnInitialInput::WorkflowUserInput { .. });
         let state = self.upgrade()?;
         let multi_agent_version = state
             .effective_multi_agent_version_for_spawn(
@@ -465,6 +491,28 @@ impl AgentControl {
                 self.send_input_after_capacity_check(new_thread.thread_id, &state, input)
                     .await?;
             }
+            SpawnInitialInput::WorkflowUserInput {
+                items,
+                final_output_json_schema,
+            } => {
+                self.handle_thread_request_result(
+                    new_thread.thread_id,
+                    &state,
+                    state
+                        .send_op(
+                            new_thread.thread_id,
+                            Op::UserInput {
+                                items,
+                                final_output_json_schema,
+                                responsesapi_client_metadata: None,
+                                additional_context: Default::default(),
+                                thread_settings: Default::default(),
+                            },
+                        )
+                        .await,
+                )
+                .await?;
+            }
             SpawnInitialInput::InterAgentCommunication(communication, context) => {
                 self.send_inter_agent_communication_after_capacity_check(
                     new_thread.thread_id,
@@ -475,7 +523,7 @@ impl AgentControl {
                 .await?;
             }
         }
-        if multi_agent_version != MultiAgentVersion::V2 {
+        if multi_agent_version != MultiAgentVersion::V2 && !workflow_worker {
             let child_reference = agent_metadata
                 .agent_path
                 .as_ref()

@@ -12,6 +12,7 @@ use codex_protocol::models::ResponseItem;
 use serde_json::Value as JsonValue;
 use tokio::sync::oneshot;
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::ExecContext;
@@ -26,6 +27,7 @@ pub(super) struct CodeModeDispatchBroker {
     dispatch_tx: async_channel::Sender<DispatchMessage>,
     dispatch_rx: async_channel::Receiver<DispatchMessage>,
     dispatch_gates: Arc<Mutex<HashMap<CellId, watch::Sender<bool>>>>,
+    dispatch_tasks: Arc<Mutex<HashMap<CellId, Vec<JoinHandle<()>>>>>,
 }
 
 impl CodeModeDispatchBroker {
@@ -35,6 +37,7 @@ impl CodeModeDispatchBroker {
             dispatch_tx,
             dispatch_rx,
             dispatch_gates: Arc::new(Mutex::new(HashMap::new())),
+            dispatch_tasks: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -42,8 +45,17 @@ impl CodeModeDispatchBroker {
         dispatch_gate(&self.dispatch_gates, cell_id).send_replace(true);
     }
 
-    pub(super) fn close_cell(&self, cell_id: &CellId) {
+    pub(super) async fn finish_cell(&self, cell_id: &CellId) {
         remove_dispatch_gate(&self.dispatch_gates, cell_id);
+        let tasks = self
+            .dispatch_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(cell_id)
+            .unwrap_or_default();
+        for task in tasks {
+            let _ = task.await;
+        }
     }
 
     pub(super) fn start_turn_worker(
@@ -58,6 +70,7 @@ impl CodeModeDispatchBroker {
         let host = Arc::new(CoreTurnHost { exec, tool_runtime });
         let dispatch_rx = self.dispatch_rx.clone();
         let dispatch_gates = Arc::clone(&self.dispatch_gates);
+        let dispatch_tasks = Arc::clone(&self.dispatch_tasks);
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
         tokio::spawn(async move {
             loop {
@@ -107,16 +120,17 @@ impl CodeModeDispatchBroker {
                             continue;
                         }
                         let host = Arc::clone(&host);
-                        tokio::spawn(async move {
-                            let response = tokio::select! {
-                                response = host.invoke_tool(
-                                    invocation,
-                                    cancellation_token.clone(),
-                                ) => response,
-                                _ = cancellation_token.cancelled() => return,
-                            };
+                        let task_cell_id = cell_id.clone();
+                        let task = tokio::spawn(async move {
+                            let response = host.invoke_tool(invocation, cancellation_token).await;
                             let _ = response_tx.send(response);
                         });
+                        dispatch_tasks
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .entry(task_cell_id)
+                            .or_default()
+                            .push(task);
                     }
                 }
             }
@@ -190,18 +204,14 @@ impl CodeModeSessionDelegate for CodeModeDispatchBroker {
             self.dispatch_tx
                 .send(DispatchMessage::InvokeTool {
                     invocation,
-                    cancellation_token: cancellation_token.clone(),
+                    cancellation_token,
                     response_tx,
                 })
                 .await
                 .map_err(|_| "code mode nested tool dispatcher is unavailable".to_string())?;
-            tokio::select! {
-                response = response_rx => response
-                    .map_err(|_| "code mode nested tool dispatcher stopped".to_string())?,
-                _ = cancellation_token.cancelled() => {
-                    Err("code mode nested tool call cancelled".to_string())
-                }
-            }
+            response_rx
+                .await
+                .map_err(|_| "code mode nested tool dispatcher stopped".to_string())?
         })
     }
 
@@ -238,7 +248,7 @@ impl CodeModeSessionDelegate for CodeModeDispatchBroker {
     }
 
     fn cell_closed(&self, cell_id: &CellId) {
-        self.close_cell(cell_id);
+        remove_dispatch_gate(&self.dispatch_gates, cell_id);
     }
 }
 
