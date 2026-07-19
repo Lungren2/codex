@@ -13,10 +13,12 @@ use crate::payload::RawPayloadRef;
 mod conversation;
 mod runtime;
 mod session;
+mod stage;
 
 pub use conversation::*;
 pub use runtime::*;
 pub use session::*;
+pub use stage::*;
 
 /// Codex conversation/session UUID.
 pub type AgentThreadId = String;
@@ -74,6 +76,9 @@ pub struct RolloutTrace {
     pub inference_calls: BTreeMap<InferenceCallId, InferenceCall>,
     /// Model-authored `exec` JavaScript cells keyed by reducer-owned cell ID.
     pub code_cells: BTreeMap<CodeCellId, CodeCell>,
+    /// Reserved and terminal stage attempts keyed by invocation ID.
+    #[serde(default)]
+    pub stages: BTreeMap<StageInvocationId, StageResult>,
     pub tool_calls: BTreeMap<ToolCallId, ToolCall>,
     /// Terminal runtime sessions keyed by process/session ID returned by the runtime.
     pub terminal_sessions: BTreeMap<TerminalId, TerminalSession>,
@@ -111,6 +116,7 @@ impl RolloutTrace {
             conversation_items: BTreeMap::new(),
             inference_calls: BTreeMap::new(),
             code_cells: BTreeMap::new(),
+            stages: BTreeMap::new(),
             tool_calls: BTreeMap::new(),
             terminal_sessions: BTreeMap::new(),
             terminal_operations: BTreeMap::new(),

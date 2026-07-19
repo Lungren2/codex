@@ -11,6 +11,7 @@ use crate::model::InferenceCallId;
 use crate::model::McpCallId;
 use crate::model::ModelVisibleCallId;
 use crate::model::RolloutStatus;
+use crate::model::StageResult;
 use crate::model::ToolCallId;
 use crate::model::ToolCallKind;
 use crate::model::ToolCallSummary;
@@ -220,6 +221,14 @@ pub enum RawTraceEventPayload {
         /// not the parent-side model-visible item.
         carried_payload: Option<RawPayloadRef>,
     },
+    /// Reservation recorded before a stage attempt starts.
+    StageReserved {
+        stage: StageResult,
+    },
+    /// Terminal result for a previously reserved stage attempt.
+    StageFinished {
+        stage: StageResult,
+    },
     /// Existing UI/protocol event wrapped into trace format.
     ProtocolEventObserved {
         event_type: String,
@@ -250,7 +259,9 @@ impl RawTraceEventPayload {
             | RawTraceEventPayload::AgentResultObserved {
                 carried_payload: None,
                 ..
-            } => Vec::new(),
+            }
+            | RawTraceEventPayload::StageReserved { .. }
+            | RawTraceEventPayload::StageFinished { .. } => Vec::new(),
             RawTraceEventPayload::ThreadStarted {
                 metadata_payload, ..
             } => metadata_payload.iter().collect(),

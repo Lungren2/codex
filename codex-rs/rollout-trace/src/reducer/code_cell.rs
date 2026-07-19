@@ -197,6 +197,7 @@ impl TraceReducer {
                 source_js: started.source_js,
                 nested_tool_call_ids,
                 wait_tool_call_ids: Vec::new(),
+                stage_invocation_ids: Vec::new(),
             },
         );
 

@@ -59,6 +59,7 @@ use crate::tools::registry::ToolRegistry;
 use crate::tools::registry::override_tool_exposure;
 use crate::tools::router::ToolRouter;
 use crate::tools::router::ToolRouterParams;
+use crate::workflow::invocation::WorkflowRunHandler;
 use codex_features::Feature;
 use codex_login::AuthManager;
 use codex_mcp::ToolInfo;
@@ -225,6 +226,7 @@ fn apply_direct_model_only_namespace_overrides(
             ToolExposure::Direct
             | ToolExposure::Deferred
             | ToolExposure::DirectModelOnly
+            | ToolExposure::CodeModeOnly
             | ToolExposure::Hidden => {}
         }
     }
@@ -612,6 +614,7 @@ fn add_tool_sources(context: &CoreToolPlanContext<'_>, planned_tools: &mut Plann
     add_shell_tools(context, planned_tools);
     add_mcp_resource_tools(context, planned_tools);
     add_core_utility_tools(context, planned_tools);
+    planned_tools.add_with_exposure(WorkflowRunHandler, ToolExposure::CodeModeOnly);
     add_collaboration_tools(context, planned_tools);
     add_mcp_runtime_tools(context, planned_tools);
     add_extension_tools(context, planned_tools);

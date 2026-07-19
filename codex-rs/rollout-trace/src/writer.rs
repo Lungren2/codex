@@ -14,6 +14,7 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::Context;
 use anyhow::Result;
+use anyhow::bail;
 use serde::Serialize;
 
 use crate::bundle::MANIFEST_FILE_NAME;
@@ -116,6 +117,12 @@ impl TraceWriter {
         context: RawTraceEventContext,
         payload: RawTraceEventPayload,
     ) -> Result<RawTraceEvent> {
+        if matches!(
+            &payload,
+            RawTraceEventPayload::StageReserved { .. } | RawTraceEventPayload::StageFinished { .. }
+        ) {
+            bail!("stage events require the typed stage writer");
+        }
         let mut inner = self.lock_inner();
         let event = RawTraceEvent {
             schema_version: RAW_TRACE_EVENT_SCHEMA_VERSION,
@@ -162,6 +169,13 @@ mod tests {
 
     use crate::model::ExecutionStatus;
     use crate::model::RolloutStatus;
+    use crate::model::StageCodeCellId;
+    use crate::model::StageEffectiveSettings;
+    use crate::model::StageId;
+    use crate::model::StageInvocationId;
+    use crate::model::StageResult;
+    use crate::model::StageRunId;
+    use crate::model::StageStatus;
     use crate::payload::RawPayloadKind;
     use crate::raw_event::RawTraceEventPayload;
     use crate::replay_bundle;
@@ -262,6 +276,44 @@ mod tests {
             "payloads/1.json"
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn generic_append_rejects_stage_events() -> anyhow::Result<()> {
+        let temp = TempDir::new()?;
+        let writer = TraceWriter::create(
+            temp.path(),
+            "trace-1".to_string(),
+            "rollout-1".to_string(),
+            "thread-root".to_string(),
+        )?;
+        let stage = StageResult {
+            run_id: StageRunId::new("rollout-1")?,
+            stage_id: StageId::new("execute")?,
+            invocation_id: StageInvocationId::new("invocation-1")?,
+            parent_invocation_id: None,
+            code_cell_id: StageCodeCellId::new("code-cell-1")?,
+            attempt: 1,
+            reserved_at: 1,
+            started_at: None,
+            finished_at: None,
+            deadline_at: 2,
+            status: StageStatus::Reserved,
+            effective_settings: StageEffectiveSettings::new(json!({}))?,
+            evidence_refs: Vec::new(),
+            error: None,
+        };
+
+        for payload in [
+            RawTraceEventPayload::StageReserved {
+                stage: stage.clone(),
+            },
+            RawTraceEventPayload::StageFinished { stage },
+        ] {
+            let error = writer.append(payload).unwrap_err().to_string();
+            assert!(error.contains("typed stage writer"), "{error}");
+        }
         Ok(())
     }
 }

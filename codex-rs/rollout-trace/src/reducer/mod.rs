@@ -26,6 +26,7 @@ mod code_cell;
 mod compaction;
 mod conversation;
 mod inference;
+mod stage;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod thread;
@@ -475,6 +476,12 @@ impl TraceReducer {
                     carried_payload,
                 })?;
             }
+            RawTraceEventPayload::StageReserved { stage } => {
+                self.reserve_stage(stage)?;
+            }
+            RawTraceEventPayload::StageFinished { stage } => {
+                self.finish_stage(stage)?;
+            }
             RawTraceEventPayload::Other { .. } => {
                 bail!("raw trace event has no reducer implementation");
             }
@@ -489,3 +496,7 @@ impl TraceReducer {
             .insert(payload.raw_payload_id.clone(), payload.clone());
     }
 }
+
+#[cfg(test)]
+#[path = "stage_tests.rs"]
+mod stage_tests;
