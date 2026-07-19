@@ -25,6 +25,10 @@ use crate::payload::RawPayloadRef;
 
 mod normalize;
 
+pub(super) fn validate_response_items(items: &[Value], payload: &RawPayloadRef) -> Result<()> {
+    normalize::normalize_model_items(items, payload).map(drop)
+}
+
 impl TraceReducer {
     /// Reduces an inference request input snapshot into model-visible conversation items.
     ///

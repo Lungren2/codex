@@ -15,6 +15,7 @@ use super::ConversationItemId;
 use super::EdgeId;
 use super::McpCallId;
 use super::ModelVisibleCallId;
+use super::StageInvocationId;
 use super::TerminalId;
 use super::TerminalOperationId;
 use super::ToolCallId;
@@ -48,6 +49,9 @@ pub struct CodeCell {
     pub source_js: String,
     pub nested_tool_call_ids: Vec<ToolCallId>,
     pub wait_tool_call_ids: Vec<ToolCallId>,
+    /// Stage attempts launched by this code cell.
+    #[serde(default)]
+    pub stage_invocation_ids: Vec<StageInvocationId>,
 }
 
 /// Code-mode runtime lifecycle.

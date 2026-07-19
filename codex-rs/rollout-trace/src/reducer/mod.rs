@@ -26,6 +26,7 @@ mod code_cell;
 mod compaction;
 mod conversation;
 mod inference;
+mod stage;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod thread;
@@ -83,6 +84,23 @@ pub fn replay_bundle(bundle_dir: impl AsRef<Path>) -> Result<RolloutTrace> {
     reducer.resolve_pending_spawn_edge_fallbacks()?;
 
     Ok(reducer.rollout)
+}
+
+pub(crate) fn validated_inference_response_items<'a>(
+    payload: &'a Value,
+    payload_ref: &RawPayloadRef,
+) -> Result<&'a [Value]> {
+    let items = payload
+        .get("output_items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "payload {} did not contain output_items",
+                payload_ref.raw_payload_id
+            )
+        })?;
+    conversation::validate_response_items(items, payload_ref)?;
+    Ok(items)
 }
 
 struct TraceReducer {
@@ -475,6 +493,12 @@ impl TraceReducer {
                     carried_payload,
                 })?;
             }
+            RawTraceEventPayload::StageReserved { stage } => {
+                self.reserve_stage(stage)?;
+            }
+            RawTraceEventPayload::StageFinished { stage } => {
+                self.finish_stage(stage)?;
+            }
             RawTraceEventPayload::Other { .. } => {
                 bail!("raw trace event has no reducer implementation");
             }
@@ -489,3 +513,7 @@ impl TraceReducer {
             .insert(payload.raw_payload_id.clone(), payload.clone());
     }
 }
+
+#[cfg(test)]
+#[path = "stage_tests.rs"]
+mod stage_tests;

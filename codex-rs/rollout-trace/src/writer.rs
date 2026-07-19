@@ -1,5 +1,7 @@
 //! Hot-path trace bundle writer.
 
+mod state;
+
 use std::fs::File;
 use std::fs::OpenOptions;
 use std::io::BufWriter;
@@ -14,6 +16,7 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::Context;
 use anyhow::Result;
+use anyhow::bail;
 use serde::Serialize;
 
 use crate::bundle::MANIFEST_FILE_NAME;
@@ -27,6 +30,10 @@ use crate::raw_event::RAW_TRACE_EVENT_SCHEMA_VERSION;
 use crate::raw_event::RawTraceEvent;
 use crate::raw_event::RawTraceEventContext;
 use crate::raw_event::RawTraceEventPayload;
+use crate::stage::StageReservationOutcome;
+use crate::stage::StageReservationRequest;
+
+use self::state::SyncedTraceState;
 
 /// Local trace bundle writer.
 ///
@@ -44,6 +51,7 @@ struct TraceWriterInner {
     event_log: BufWriter<File>,
     next_seq: u64,
     next_payload_ordinal: u64,
+    synced_state: SyncedTraceState,
 }
 
 impl TraceWriter {
@@ -73,6 +81,7 @@ impl TraceWriter {
 
         Ok(Self {
             inner: Mutex::new(TraceWriterInner {
+                synced_state: SyncedTraceState::new(manifest.rollout_id.clone()),
                 manifest,
                 payloads_dir,
                 event_log: BufWriter::new(event_log),
@@ -116,7 +125,22 @@ impl TraceWriter {
         context: RawTraceEventContext,
         payload: RawTraceEventPayload,
     ) -> Result<RawTraceEvent> {
+        if matches!(
+            &payload,
+            RawTraceEventPayload::StageReserved { .. } | RawTraceEventPayload::StageFinished { .. }
+        ) {
+            bail!("stage events require the typed stage writer");
+        }
         let mut inner = self.lock_inner();
+        let mut verified_evidence = Vec::new();
+        for payload_ref in payload.raw_payload_refs() {
+            if !canonical_payload_path(&inner.payloads_dir, payload_ref)
+                .is_some_and(|path| path.is_file())
+            {
+                bail!("raw payload {} is unavailable", payload_ref.raw_payload_id);
+            }
+            verified_evidence.push(payload_ref.raw_payload_id.clone());
+        }
         let event = RawTraceEvent {
             schema_version: RAW_TRACE_EVENT_SCHEMA_VERSION,
             seq: inner.next_seq,
@@ -130,7 +154,20 @@ impl TraceWriter {
         serde_json::to_writer(&mut inner.event_log, &event)?;
         inner.event_log.write_all(b"\n")?;
         inner.event_log.flush()?;
+        let response_payload = inference_terminal_payload(&event.payload)
+            .and_then(|payload| read_json_file(&inner.payloads_dir, payload));
+        inner
+            .synced_state
+            .observe_synced(&event, &verified_evidence, response_payload.as_ref());
         Ok(event)
+    }
+
+    /// Preflights synced facts without appending an event or consuming an attempt.
+    pub fn preflight_stage_reservation(
+        &self,
+        request: &StageReservationRequest,
+    ) -> Result<StageReservationOutcome> {
+        self.lock_inner().synced_state.preflight(request)
     }
 
     fn lock_inner(&self) -> MutexGuard<'_, TraceWriterInner> {
@@ -139,6 +176,41 @@ impl TraceWriter {
         // we are trying to debug.
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn inference_terminal_payload(payload: &RawTraceEventPayload) -> Option<&RawPayloadRef> {
+    match payload {
+        RawTraceEventPayload::InferenceCompleted {
+            response_payload, ..
+        } => Some(response_payload),
+        RawTraceEventPayload::InferenceFailed {
+            partial_response_payload,
+            ..
+        }
+        | RawTraceEventPayload::InferenceCancelled {
+            partial_response_payload,
+            ..
+        } => partial_response_payload.as_ref(),
+        _ => None,
+    }
+}
+
+fn read_json_file(payloads_dir: &Path, payload: &RawPayloadRef) -> Option<serde_json::Value> {
+    serde_json::from_reader(File::open(canonical_payload_path(payloads_dir, payload)?).ok()?).ok()
+}
+
+fn canonical_payload_path(payloads_dir: &Path, payload: &RawPayloadRef) -> Option<PathBuf> {
+    let relative = Path::new(&payload.path)
+        .strip_prefix(PAYLOADS_DIR_NAME)
+        .ok()?;
+    if relative.components().count() != 1 {
+        return None;
+    }
+    let ordinal = payload.raw_payload_id.strip_prefix("raw_payload:")?;
+    if relative != Path::new(&format!("{ordinal}.json")) {
+        return None;
+    }
+    Some(payloads_dir.join(relative))
 }
 
 fn write_json_file(path: &Path, value: &impl Serialize) -> Result<()> {
@@ -162,10 +234,19 @@ mod tests {
 
     use crate::model::ExecutionStatus;
     use crate::model::RolloutStatus;
+    use crate::model::StageCodeCellId;
+    use crate::model::StageEffectiveSettings;
+    use crate::model::StageId;
+    use crate::model::StageInvocationId;
+    use crate::model::StageResult;
+    use crate::model::StageRunId;
+    use crate::model::StageStatus;
     use crate::payload::RawPayloadKind;
+    use crate::raw_event::RawTraceEventContext;
     use crate::raw_event::RawTraceEventPayload;
     use crate::replay_bundle;
     use crate::writer::TraceWriter;
+    use crate::writer::state_tests::request;
 
     #[test]
     fn writer_records_payload_refs_and_replays_rollout_status() -> anyhow::Result<()> {
@@ -262,6 +343,93 @@ mod tests {
             "payloads/1.json"
         );
 
+        writer.append_with_context(
+            RawTraceEventContext {
+                thread_id: Some("thread-root".to_string()),
+                codex_turn_id: Some("turn-1".to_string()),
+            },
+            RawTraceEventPayload::CodeCellStarted {
+                runtime_cell_id: "runtime-1".to_string(),
+                model_visible_call_id: "call-1".to_string(),
+                source_js: "text('ok')".to_string(),
+            },
+        )?;
+        let mut mismatched_response = writer.write_json_payload(
+            RawPayloadKind::InferenceResponse,
+            &json!({"output_items": [{
+                "type": "custom_tool_call",
+                "name": "exec",
+                "call_id": "call-1",
+                "input": "text('ok')"
+            }]}),
+        )?;
+        mismatched_response.path = "other/4.json".to_string();
+        let mut missing_response = mismatched_response.clone();
+        missing_response.raw_payload_id = "raw_payload:missing".to_string();
+        missing_response.path = "payloads/missing.json".to_string();
+        for response_payload in [mismatched_response, missing_response] {
+            let error = writer
+                .append(RawTraceEventPayload::InferenceCompleted {
+                    inference_call_id: "inference-1".to_string(),
+                    response_id: None,
+                    upstream_request_id: None,
+                    response_payload,
+                })
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("unavailable"), "{error}");
+        }
+        let mut request = request();
+        request.thread_id = "thread-root".to_string();
+        request.evidence_refs.clear();
+        let error = writer
+            .preflight_stage_reservation(&request)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unknown code cell"), "{error}");
+
+        Ok(())
+    }
+
+    #[test]
+    fn generic_append_rejects_stage_events() -> anyhow::Result<()> {
+        let temp = TempDir::new()?;
+        let writer = TraceWriter::create(
+            temp.path(),
+            "trace-1".to_string(),
+            "rollout-1".to_string(),
+            "thread-root".to_string(),
+        )?;
+        let stage = StageResult {
+            run_id: StageRunId::new("rollout-1")?,
+            stage_id: StageId::new("execute")?,
+            invocation_id: StageInvocationId::new("invocation-1")?,
+            parent_invocation_id: None,
+            code_cell_id: StageCodeCellId::new("code-cell-1")?,
+            attempt: 1,
+            reserved_at: 1,
+            started_at: None,
+            finished_at: None,
+            deadline_at: 2,
+            status: StageStatus::Reserved,
+            effective_settings: StageEffectiveSettings::new(json!({}))?,
+            evidence_refs: Vec::new(),
+            error: None,
+        };
+
+        for payload in [
+            RawTraceEventPayload::StageReserved {
+                stage: stage.clone(),
+            },
+            RawTraceEventPayload::StageFinished { stage },
+        ] {
+            let error = writer.append(payload).unwrap_err().to_string();
+            assert!(error.contains("typed stage writer"), "{error}");
+        }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "writer_state_tests.rs"]
+mod state_tests;

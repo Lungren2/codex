@@ -103,7 +103,9 @@ impl CodeModeService {
         &self,
         cell_id: CellId,
     ) -> Result<codex_code_mode::WaitOutcome, String> {
-        self.session().await?.terminate(cell_id).await
+        let result = self.session().await?.terminate(cell_id.clone()).await;
+        self.dispatch_broker.finish_cell(&cell_id).await;
+        result
     }
 
     pub(crate) async fn shutdown(&self) -> Result<(), String> {
@@ -127,8 +129,8 @@ impl CodeModeService {
         self.dispatch_broker.mark_cell_ready_for_dispatch(cell_id);
     }
 
-    pub(crate) fn finish_cell_dispatch(&self, cell_id: &CellId) {
-        self.dispatch_broker.close_cell(cell_id);
+    pub(crate) async fn finish_cell_dispatch(&self, cell_id: &CellId) {
+        self.dispatch_broker.finish_cell(cell_id).await;
     }
 
     pub(crate) fn start_turn_worker(

@@ -17,6 +17,7 @@ mod prompt_observation;
 mod protocol_event;
 mod raw_event;
 mod reducer;
+mod stage;
 mod thread;
 mod tool_dispatch;
 mod writer;
@@ -58,6 +59,10 @@ pub use raw_event::RawTraceEventContext;
 pub use raw_event::RawTraceEventPayload;
 /// Replay a raw trace bundle and write/read its reduced `RolloutTrace`.
 pub use reducer::replay_bundle;
+/// Successful, non-consuming stage reservation preflight result.
+pub use stage::StageReservationOutcome;
+/// Prerequisites claimed by a proposed stage reservation.
+pub use stage::StageReservationRequest;
 /// Raw payload captured when a child agent reports completion to its parent.
 pub use thread::AgentResultTracePayload;
 /// Environment variable that enables local trace-bundle recording.
