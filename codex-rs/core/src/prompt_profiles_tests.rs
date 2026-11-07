@@ -20,8 +20,7 @@ fn stock_base_profile_is_byte_identical() {
 #[test]
 fn config_override_is_preserved_by_every_profile() {
     for profile in [
-        ExperimentalPromptProfile::MinimalBase,
-        ExperimentalPromptProfile::NeutralLength,
+        ExperimentalPromptProfile::Stock,
         ExperimentalPromptProfile::NoProductGuidance,
         ExperimentalPromptProfile::FullyMinimal,
         ExperimentalPromptProfile::Custom,
@@ -41,8 +40,7 @@ fn config_override_is_preserved_by_every_profile() {
 #[test]
 fn retained_session_base_is_preserved_by_every_profile() {
     for profile in [
-        ExperimentalPromptProfile::MinimalBase,
-        ExperimentalPromptProfile::NeutralLength,
+        ExperimentalPromptProfile::Stock,
         ExperimentalPromptProfile::NoProductGuidance,
         ExperimentalPromptProfile::FullyMinimal,
         ExperimentalPromptProfile::Custom,
@@ -63,8 +61,11 @@ fn retained_session_base_is_preserved_by_every_profile() {
 fn neutral_profile_preserves_character_length() {
     let source = "alpha βeta\nthird line".to_string();
     let neutral = apply_base_profile(
-        ExperimentalPromptProfile::NeutralLength,
-        &ExperimentalPromptProfileOptions::default(),
+        ExperimentalPromptProfile::Custom,
+        &ExperimentalPromptProfileOptions {
+            base: ExperimentalPromptBase::NeutralLength,
+            ..Default::default()
+        },
         source.clone(),
         BaseProfileSource::ModelCatalog,
     );
@@ -76,8 +77,11 @@ fn neutral_profile_preserves_character_length() {
 fn neutral_profile_has_a_hard_context_item_cap() {
     let source = "x".repeat(MAX_NEUTRAL_INSTRUCTION_CHARS * 2);
     let neutral = apply_base_profile(
-        ExperimentalPromptProfile::NeutralLength,
-        &ExperimentalPromptProfileOptions::default(),
+        ExperimentalPromptProfile::Custom,
+        &ExperimentalPromptProfileOptions {
+            base: ExperimentalPromptBase::NeutralLength,
+            ..Default::default()
+        },
         source,
         BaseProfileSource::ModelCatalog,
     );
@@ -106,8 +110,11 @@ fn base_profiles_cover_the_gpt_5_6_model_family_catalog_prompts() {
             source
         );
         let neutral = apply_base_profile(
-            ExperimentalPromptProfile::NeutralLength,
-            &ExperimentalPromptProfileOptions::default(),
+            ExperimentalPromptProfile::Custom,
+            &ExperimentalPromptProfileOptions {
+                base: ExperimentalPromptBase::NeutralLength,
+                ..Default::default()
+            },
             source.clone(),
             BaseProfileSource::ModelCatalog,
         );
@@ -115,8 +122,11 @@ fn base_profiles_cover_the_gpt_5_6_model_family_catalog_prompts() {
         assert_ne!(neutral, source);
 
         let minimal = apply_base_profile(
-            ExperimentalPromptProfile::MinimalBase,
-            &ExperimentalPromptProfileOptions::default(),
+            ExperimentalPromptProfile::Custom,
+            &ExperimentalPromptProfileOptions {
+                base: ExperimentalPromptBase::Minimal,
+                ..Default::default()
+            },
             source.clone(),
             BaseProfileSource::ModelCatalog,
         );

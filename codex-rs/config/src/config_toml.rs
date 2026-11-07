@@ -309,6 +309,11 @@ pub struct ConfigToml {
     /// Default: `300000` (5 minutes).
     pub background_terminal_max_timeout: Option<u64>,
 
+    /// Keep foreground commands and code cells awaited after this latency, in milliseconds.
+    /// Unset or zero preserves yielding; explicit zero-yield calls retain background control.
+    /// Positive values are capped at 60000 milliseconds.
+    pub tool_inference_pause_threshold_ms: Option<u64>,
+
     /// Deprecated: ignored.
     #[schemars(skip)]
     pub js_repl_node_path: Option<AbsolutePathBuf>,
@@ -1041,21 +1046,10 @@ mod tests {
     fn experimental_prompt_controls_deserialize_from_root_and_profile_toml() {
         for (value, expected) in [
             ("stock", ExperimentalPromptProfile::Stock),
-            ("minimal-base", ExperimentalPromptProfile::MinimalBase),
-            ("neutral-length", ExperimentalPromptProfile::NeutralLength),
             (
                 "no-product-guidance",
                 ExperimentalPromptProfile::NoProductGuidance,
             ),
-            (
-                "compact-permissions",
-                ExperimentalPromptProfile::CompactPermissions,
-            ),
-            (
-                "compact-collaboration",
-                ExperimentalPromptProfile::CompactCollaboration,
-            ),
-            ("compact-tools", ExperimentalPromptProfile::CompactTools),
             ("fully-minimal", ExperimentalPromptProfile::FullyMinimal),
             ("custom", ExperimentalPromptProfile::Custom),
         ] {

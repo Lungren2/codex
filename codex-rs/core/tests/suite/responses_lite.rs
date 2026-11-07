@@ -217,7 +217,7 @@ async fn responses_lite_compacts_tool_descriptions_without_changing_schemas() ->
     skip_if_no_network!(Ok(()));
 
     let stock = responses_lite_tools_for_profile(ExperimentalPromptProfile::Stock).await?;
-    let compact = responses_lite_tools_for_profile(ExperimentalPromptProfile::CompactTools).await?;
+    let compact = responses_lite_tools_for_profile(ExperimentalPromptProfile::FullyMinimal).await?;
     assert_ne!(compact, stock);
     assert_eq!(without_descriptions(compact), without_descriptions(stock));
     Ok(())

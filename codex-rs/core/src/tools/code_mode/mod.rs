@@ -1,3 +1,4 @@
+mod completion_wait;
 mod delegate;
 mod execute_handler;
 pub(crate) mod execute_spec;
@@ -201,30 +202,40 @@ pub(super) async fn handle_runtime_response(
     response: RuntimeResponse,
     max_output_tokens: Option<usize>,
     started_at: std::time::Instant,
+    prefix: Vec<FunctionCallOutputContentItem>,
 ) -> Result<FunctionToolOutput, String> {
     let script_status = format_script_status(&response);
 
     match response {
-        RuntimeResponse::Yielded { content_items, .. } => {
-            let mut content_items = into_function_call_output_content_items(content_items);
+        RuntimeResponse::Yielded {
+            content_items: response_items,
+            ..
+        } => {
+            let mut content_items = prefix;
+            content_items.extend(into_function_call_output_content_items(response_items));
             sanitize_runtime_image_detail(exec.turn.as_ref(), &mut content_items);
             content_items = truncate_code_mode_result(content_items, max_output_tokens);
             prepend_script_status(&mut content_items, &script_status, started_at.elapsed());
             Ok(FunctionToolOutput::from_content(content_items, Some(true)))
         }
-        RuntimeResponse::Terminated { content_items, .. } => {
-            let mut content_items = into_function_call_output_content_items(content_items);
+        RuntimeResponse::Terminated {
+            content_items: response_items,
+            ..
+        } => {
+            let mut content_items = prefix;
+            content_items.extend(into_function_call_output_content_items(response_items));
             sanitize_runtime_image_detail(exec.turn.as_ref(), &mut content_items);
             content_items = truncate_code_mode_result(content_items, max_output_tokens);
             prepend_script_status(&mut content_items, &script_status, started_at.elapsed());
             Ok(FunctionToolOutput::from_content(content_items, Some(true)))
         }
         RuntimeResponse::Result {
-            content_items,
+            content_items: response_items,
             error_text,
             ..
         } => {
-            let mut content_items = into_function_call_output_content_items(content_items);
+            let mut content_items = prefix;
+            content_items.extend(into_function_call_output_content_items(response_items));
             sanitize_runtime_image_detail(exec.turn.as_ref(), &mut content_items);
             let success = error_text.is_none();
             if let Some(error_text) = error_text {

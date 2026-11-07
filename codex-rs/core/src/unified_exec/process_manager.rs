@@ -477,7 +477,20 @@ impl UnifiedExecProcessManager {
             None
         };
 
-        let yield_time_ms = clamp_yield_time(request.yield_time_ms);
+        let inference_pause_threshold_ms = context
+            .turn
+            .config
+            .tool_inference_pause_threshold_ms
+            .filter(|_| request.yield_time_ms != 0);
+        let yield_time_ms =
+            inference_pause_threshold_ms.unwrap_or_else(|| clamp_yield_time(request.yield_time_ms));
+        let max_output_tokens = if inference_pause_threshold_ms.is_some() {
+            Some(crate::tools::foreground_wait::output_budget(
+                request.max_output_tokens,
+            ))
+        } else {
+            request.max_output_tokens
+        };
         // For the initial exec_command call, we both stream output to events
         // (via start_streaming_output above) and collect a snapshot here for
         // the tool response body.
@@ -489,7 +502,7 @@ impl UnifiedExecProcessManager {
             cancellation_token,
         } = process.output_handles();
         let deadline = start + Duration::from_millis(yield_time_ms);
-        let collected_output = Self::collect_output_until_deadline(
+        let mut collected_output = Self::collect_output_until_deadline(
             &output_buffer,
             &output_notify,
             &output_closed,
@@ -499,6 +512,26 @@ impl UnifiedExecProcessManager {
             deadline,
         )
         .await;
+        // The initial latency threshold is a scheduling boundary, not a reason
+        // to ask the model to poll. Keep the original tool future pending and
+        // continue streaming UI events until this foreground process resolves.
+        while inference_pause_threshold_ms.is_some()
+            && !process.has_exited()
+            && !cancellation_token.is_cancelled()
+        {
+            collected_output.push_buffer(
+                Self::collect_output_until_deadline(
+                    &output_buffer,
+                    &output_notify,
+                    &output_closed,
+                    &output_closed_notify,
+                    &cancellation_token,
+                    Some(context.session.subscribe_elicitation_pause_state()),
+                    Instant::now() + Duration::from_secs(60),
+                )
+                .await,
+            );
+        }
         let wall_time = Instant::now().saturating_duration_since(start);
 
         let original_token_count = usize::try_from(approx_tokens_from_byte_count(
@@ -643,7 +676,7 @@ impl UnifiedExecProcessManager {
             wall_time,
             raw_output: collected,
             truncation_policy: context.turn.model_info.truncation_policy.into(),
-            max_output_tokens: request.max_output_tokens,
+            max_output_tokens,
             process_id: response_process_id,
             exit_code,
             original_token_count: Some(original_token_count),

@@ -36,6 +36,18 @@ impl CodeModeExecuteHandler {
         let args =
             codex_code_mode::parse_exec_source(&code).map_err(FunctionCallError::RespondToModel)?;
         let exec = ExecContext { session, turn };
+        let inference_pause_threshold_ms = exec
+            .turn
+            .config
+            .tool_inference_pause_threshold_ms
+            .filter(|_| args.yield_time_ms != Some(0));
+        let max_output_tokens = if inference_pause_threshold_ms.is_some() {
+            Some(crate::tools::foreground_wait::output_budget(
+                args.max_output_tokens,
+            ))
+        } else {
+            args.max_output_tokens
+        };
         let enabled_tools =
             codex_tools::collect_code_mode_tool_definitions(&self.nested_tool_specs);
         let started_at = std::time::Instant::now();
@@ -47,8 +59,8 @@ impl CodeModeExecuteHandler {
                 tool_call_id: call_id.clone(),
                 enabled_tools,
                 source: args.code.clone(),
-                yield_time_ms: args.yield_time_ms,
-                max_output_tokens: args.max_output_tokens,
+                yield_time_ms: inference_pause_threshold_ms.or(args.yield_time_ms),
+                max_output_tokens,
             })
             .await
             .map_err(FunctionCallError::RespondToModel)?;
@@ -76,6 +88,13 @@ impl CodeModeExecuteHandler {
         // is produced by `handle_runtime_response` and later linked through
         // `CodeCell.output_item_ids` in the reduced trace.
         code_cell_trace.record_initial_response(&response);
+        let (response, prefix) = if inference_pause_threshold_ms.is_some() {
+            super::completion_wait::wait_for_completion(&exec, response, max_output_tokens)
+                .await
+                .map_err(FunctionCallError::RespondToModel)?
+        } else {
+            (response, Vec::new())
+        };
         // Yielded cells keep running, so terminal lifecycle is only emitted
         // here when the first response also ended the runtime.
         if !matches!(response, codex_code_mode::RuntimeResponse::Yielded { .. }) {
@@ -86,7 +105,7 @@ impl CodeModeExecuteHandler {
                 .finish_cell_dispatch(&cell_id);
         }
         exec.session.services.elicitations.wait_until_clear().await;
-        handle_runtime_response(&exec, response, args.max_output_tokens, started_at)
+        handle_runtime_response(&exec, response, max_output_tokens, started_at, prefix)
             .await
             .map_err(FunctionCallError::RespondToModel)
     }

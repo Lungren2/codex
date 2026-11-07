@@ -121,10 +121,16 @@ impl CodeModeWaitHandler {
                         .finish_cell_dispatch(runtime_cell_id);
                 }
                 exec.session.services.elicitations.wait_until_clear().await;
-                handle_runtime_response(&exec, wait_response.into(), args.max_tokens, started_at)
-                    .await
-                    .map(boxed_tool_output)
-                    .map_err(FunctionCallError::RespondToModel)
+                handle_runtime_response(
+                    &exec,
+                    wait_response.into(),
+                    args.max_tokens,
+                    started_at,
+                    Vec::new(),
+                )
+                .await
+                .map(boxed_tool_output)
+                .map_err(FunctionCallError::RespondToModel)
             }
             _ => Err(FunctionCallError::RespondToModel(format!(
                 "{WAIT_TOOL_NAME} expects JSON arguments"

@@ -950,44 +950,9 @@
           "type": "string"
         },
         {
-          "description": "Replace only model-catalog base instructions; explicit and retained instructions stay exact.",
-          "enum": [
-            "minimal-base"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "Replace base instructions with neutral text of the same character length.",
-          "enum": [
-            "neutral-length"
-          ],
-          "type": "string"
-        },
-        {
           "description": "Remove product personality, presentation, renderer, and promotion guidance.",
           "enum": [
             "no-product-guidance"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "Use a concise statement of the effective permission policy.",
-          "enum": [
-            "compact-permissions"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "Use concise collaboration-mode capability and restriction guidance.",
-          "enum": [
-            "compact-collaboration"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "Shorten tool descriptions without changing tool schemas.",
-          "enum": [
-            "compact-tools"
           ],
           "type": "string"
         },
@@ -5752,6 +5717,12 @@
     "suppress_unstable_features_warning": {
       "description": "Suppress warnings about unstable (under development) features.",
       "type": "boolean"
+    },
+    "tool_inference_pause_threshold_ms": {
+      "description": "Keep foreground commands and code cells awaited after this latency, in milliseconds. Unset or zero preserves yielding; explicit zero-yield calls retain background control. Positive values are capped at 60000 milliseconds.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
     },
     "tool_output_token_limit": {
       "description": "Token budget applied when storing tool/function outputs in the context manager.",

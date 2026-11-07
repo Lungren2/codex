@@ -176,8 +176,8 @@ mcp-server-run *args:
     cargo run -p codex-mcp-server -- {args}
 
 # Regenerate the json schema for config.toml from the current config types.
-write-config-schema:
-    cargo run -p codex-core --bin codex-write-config-schema
+write-config-schema *args:
+    cargo run -p codex-core --bin codex-write-config-schema {args}
 
 # Regenerate vendored app-server protocol schema artifacts.
 write-app-server-schema *args:

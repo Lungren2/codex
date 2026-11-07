@@ -1051,6 +1051,9 @@ pub struct Config {
     /// Default: `300000` (5 minutes).
     pub background_terminal_max_timeout: u64,
 
+    /// Latency threshold for awaiting foreground tools without another model request.
+    pub tool_inference_pause_threshold_ms: Option<u64>,
+
     /// Compatibility-only settings retained for legacy `ghost_snapshot`
     /// config loading.
     pub ghost_snapshot: GhostSnapshotConfig,
@@ -3656,6 +3659,10 @@ impl Config {
             .background_terminal_max_timeout
             .unwrap_or(DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS)
             .max(MIN_EMPTY_YIELD_TIME_MS);
+        let tool_inference_pause_threshold_ms = cfg
+            .tool_inference_pause_threshold_ms
+            .filter(|value| *value > 0)
+            .map(|value| value.min(60_000));
 
         let ghost_snapshot = {
             let mut config = GhostSnapshotConfig::default();
@@ -4085,6 +4092,7 @@ impl Config {
             code_mode,
             use_experimental_unified_exec_tool,
             background_terminal_max_timeout,
+            tool_inference_pause_threshold_ms,
             ghost_snapshot,
             multi_agent_v2,
             token_budget,

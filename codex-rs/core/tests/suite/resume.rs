@@ -302,7 +302,9 @@ async fn resume_switches_models_preserves_base_instructions() -> Result<()> {
 
     let mut resume_builder = test_codex().with_config(|config| {
         config.model = Some("gpt-5.4".to_string());
-        config.experimental_prompt_profile = ExperimentalPromptProfile::MinimalBase;
+        config.experimental_prompt_profile = ExperimentalPromptProfile::Custom;
+        config.experimental_prompt_profile_options.base =
+            codex_config::types::ExperimentalPromptBase::Minimal;
     });
     let resumed = resume_builder.resume(&server, home, rollout_path).await?;
     resumed

@@ -23,12 +23,15 @@ SOURCE: /[\s\S]+/
 
     ToolSpec::Freeform(FreeformTool {
         name: codex_code_mode::PUBLIC_TOOL_NAME.to_string(),
-        description: codex_code_mode::build_exec_tool_description(
-            enabled_tools,
-            deferred_tools,
-            namespace_descriptions,
-            default_exec_yield_time_ms,
-            code_mode_only,
+        description: format!(
+            "{}\n\nWhen automatic foreground waiting is configured, elapsed yields stay inside the harness until the cell resolves. Use an explicit yield_time_ms: 0 pragma for background or interactive control.",
+            codex_code_mode::build_exec_tool_description(
+                enabled_tools,
+                deferred_tools,
+                namespace_descriptions,
+                default_exec_yield_time_ms,
+                code_mode_only,
+            )
         ),
         format: FreeformToolFormat {
             r#type: "grammar".to_string(),
@@ -65,12 +68,15 @@ mod tests {
             ),
             ToolSpec::Freeform(FreeformTool {
                 name: codex_code_mode::PUBLIC_TOOL_NAME.to_string(),
-                description: codex_code_mode::build_exec_tool_description(
-                    &enabled_tools,
-                    &[],
-                    &BTreeMap::new(),
-                    codex_code_mode::DEFAULT_EXEC_YIELD_TIME_MS,
-                    /*code_mode_only*/ true,
+                description: format!(
+                    "{}\n\nWhen automatic foreground waiting is configured, elapsed yields stay inside the harness until the cell resolves. Use an explicit yield_time_ms: 0 pragma for background or interactive control.",
+                    codex_code_mode::build_exec_tool_description(
+                        &enabled_tools,
+                        &[],
+                        &BTreeMap::new(),
+                        codex_code_mode::DEFAULT_EXEC_YIELD_TIME_MS,
+                        /*code_mode_only*/ true,
+                    )
                 ),
                 format: FreeformToolFormat {
                     r#type: "grammar".to_string(),

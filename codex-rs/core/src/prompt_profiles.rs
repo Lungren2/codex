@@ -111,28 +111,8 @@ fn resolved_options(
 ) -> ExperimentalPromptProfileOptions {
     match profile {
         ExperimentalPromptProfile::Stock => ExperimentalPromptProfileOptions::default(),
-        ExperimentalPromptProfile::MinimalBase => ExperimentalPromptProfileOptions {
-            base: ExperimentalPromptBase::Minimal,
-            ..Default::default()
-        },
-        ExperimentalPromptProfile::NeutralLength => ExperimentalPromptProfileOptions {
-            base: ExperimentalPromptBase::NeutralLength,
-            ..Default::default()
-        },
         ExperimentalPromptProfile::NoProductGuidance => ExperimentalPromptProfileOptions {
             remove_product_guidance: true,
-            ..Default::default()
-        },
-        ExperimentalPromptProfile::CompactPermissions => ExperimentalPromptProfileOptions {
-            compact_permissions: true,
-            ..Default::default()
-        },
-        ExperimentalPromptProfile::CompactCollaboration => ExperimentalPromptProfileOptions {
-            compact_collaboration: true,
-            ..Default::default()
-        },
-        ExperimentalPromptProfile::CompactTools => ExperimentalPromptProfileOptions {
-            compact_tools: true,
             ..Default::default()
         },
         ExperimentalPromptProfile::FullyMinimal => ExperimentalPromptProfileOptions {

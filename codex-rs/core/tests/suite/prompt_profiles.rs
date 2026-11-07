@@ -64,6 +64,7 @@ async fn request_for_profile_with_options(
                     personality_pragmatic: Some("pragmatic personality".to_string()),
                 }),
                 approvals: None,
+                permissions: None,
                 auto_review: None,
             });
         })
@@ -181,12 +182,7 @@ async fn unconfigured_prompt_profile_uses_no_product_guidance_request() -> Resul
 }
 
 #[test_case(ExperimentalPromptProfile::Stock; "stock")]
-#[test_case(ExperimentalPromptProfile::MinimalBase; "minimal base")]
-#[test_case(ExperimentalPromptProfile::NeutralLength; "neutral length")]
 #[test_case(ExperimentalPromptProfile::NoProductGuidance; "no product guidance")]
-#[test_case(ExperimentalPromptProfile::CompactPermissions; "compact permissions")]
-#[test_case(ExperimentalPromptProfile::CompactCollaboration; "compact collaboration")]
-#[test_case(ExperimentalPromptProfile::CompactTools; "compact tools")]
 #[test_case(ExperimentalPromptProfile::FullyMinimal; "fully minimal")]
 #[test_case(ExperimentalPromptProfile::Custom; "custom")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -214,57 +210,11 @@ async fn prompt_profile_changes_only_its_declared_request_contributions(
             assert_eq!(request.instructions, STOCK_BASE);
             assert!(!request.tools.is_empty());
         }
-        ExperimentalPromptProfile::MinimalBase => {
-            assert!(request.instructions.contains("coding agent"));
-            assert_ne!(request.instructions, STOCK_BASE);
-            assert!(!request.tools.is_empty());
-        }
-        ExperimentalPromptProfile::NeutralLength => {
-            assert_ne!(request.instructions, STOCK_BASE);
-            assert_eq!(
-                request.instructions.chars().count(),
-                STOCK_BASE.chars().count()
-            );
-            assert!(!request.tools.is_empty());
-        }
         ExperimentalPromptProfile::NoProductGuidance => {
             assert!(!request.instructions.contains("Personality"));
             assert!(!request.instructions.contains("renderer guidance"));
             assert!(request.instructions.contains("Keep this harness guidance"));
             assert!(!request.tools.is_empty());
-        }
-        ExperimentalPromptProfile::CompactPermissions => {
-            assert_eq!(request.instructions, STOCK_BASE);
-            assert!(!request.tools.is_empty());
-            assert!(
-                request
-                    .input
-                    .iter()
-                    .any(|item| { item.to_string().contains("Effective permissions:") })
-            );
-        }
-        ExperimentalPromptProfile::CompactCollaboration => {
-            assert_eq!(request.instructions, STOCK_BASE);
-            assert!(!request.tools.is_empty());
-            let collaboration_texts = message_input_texts(&request.input, "developer")
-                .into_iter()
-                .filter(|text| text.contains("collaboration_mode"))
-                .collect::<Vec<_>>();
-            assert!(
-                collaboration_texts
-                    .iter()
-                    .any(|text| text.contains("Default mode. Execute in-scope requests")),
-                "observed collaboration texts: {collaboration_texts:#?}"
-            );
-        }
-        ExperimentalPromptProfile::CompactTools => {
-            assert_eq!(request.instructions, STOCK_BASE);
-            assert!(!request.tools.is_empty());
-            assert!(request.tools.iter().any(|tool| {
-                tool.get("description")
-                    .and_then(Value::as_str)
-                    .is_some_and(|description| description.len() < 300)
-            }));
         }
         ExperimentalPromptProfile::FullyMinimal => {
             assert!(request.instructions.contains("coding agent"));
