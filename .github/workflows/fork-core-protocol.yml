@@ -90,6 +90,8 @@ jobs:
           name: windows-test-inputs
           path: ${{ runner.temp }}/test-inputs
       - name: Run partition
+        env:
+          INSTA_UPDATE: new
         working-directory: codex-rs
         run: |
           $inputs = "$env:RUNNER_TEMP/test-inputs"
@@ -97,3 +99,11 @@ jobs:
             [Environment]::SetEnvironmentVariable("CARGO_BIN_EXE_$($file.BaseName)", $file.FullName, 'Process')
           }
           just test --archive-file "$inputs/tests.tar.zst" --workspace-remap "$PWD" --partition hash:${{ matrix.shard }}/4 --test-threads 4
+      - name: Save snapshot differences for review
+        if: failure()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: pending-snapshots-${{ matrix.shard }}
+          path: codex-rs/**/*.snap.new
+          retention-days: 1
+          if-no-files-found: ignore

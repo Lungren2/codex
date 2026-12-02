@@ -206,6 +206,10 @@ async fn first_turn_model_change_appends_model_instructions_developer_message(
         .into_iter()
         .find(|model| model.slug == next_model)
         .expect("expected target model in bundled catalog");
+    let expected_model = codex_models_manager::model_info::with_config_overrides(
+        expected_model,
+        &Default::default(),
+    );
     let expected_instructions = render_model_instructions(&expected_model);
     assert!(
         developer_texts.iter().any(|text| {

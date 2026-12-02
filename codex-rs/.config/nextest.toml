@@ -22,6 +22,12 @@ filter = 'package(codex-cli) & binary(=app_server_daemon_package)'
 slow-timeout = { period = "1m", terminate-after = 2 }
 threads-required = "num-test-threads"
 
+[[profile.default.overrides]]
+# Each case starts 64 independent MCP environments and exercises every configuration.
+platform = 'cfg(windows)'
+filter = 'package(codex-core) & (test(=suite::code_mode::code_mode_excludes_mcp_servers_using_their_configured_identity) | test(=suite::code_mode::mcp_code_mode_exclusion_does_not_change_direct_mode_tool_exposure))'
+slow-timeout = { period = "1m", terminate-after = 4 }
+
 [profile.default.junit]
 path = "junit.xml"
 

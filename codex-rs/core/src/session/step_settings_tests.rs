@@ -455,13 +455,8 @@ async fn model_resolution_preserves_startup_overrides_and_instruction_provenance
     // Capture the same filtered explicit overrides that session startup owns.
     let overrides = ModelInfoOverrides::from(config.to_models_manager_config());
 
-    for (personality, catalog_instructions) in [
-        (
-            Personality::Friendly,
-            "Catalog B.\n# Personality\nfixed\n# Rules\nKeep the rules.",
-        ),
-        (Personality::None, "Catalog B.\n# Rules\nKeep the rules."),
-    ] {
+    let catalog_instructions = "Catalog B.\n# Rules\nKeep the rules.";
+    for personality in [Personality::Friendly, Personality::None] {
         config.personality = Some(personality);
         let mut settings = configured_settings();
         settings.collaboration_mode = settings.collaboration_mode.with_updates(

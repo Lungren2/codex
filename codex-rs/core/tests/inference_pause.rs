@@ -87,7 +87,7 @@ async fn code_cell_suspends_inference_until_resolution(resolution: Resolution) -
         .with_config(move |config| {
             config.model = Some("gpt-5.5".to_string());
             let _ = config.features.enable(Feature::CodeModeInterrupt);
-            let _ = config.features.disable(Feature::CodeModeHost);
+            let _ = config.features.enable(Feature::CodeModeHost);
             if matches!(resolution, Resolution::Preempt) {
                 let _ = config.features.enable(Feature::InstantInterrupt);
             }
@@ -172,7 +172,7 @@ async fn code_cell_suspends_inference_until_resolution(resolution: Resolution) -
         let output = mock.requests()[1]
             .custom_tool_call_output("held-cell")
             .to_string();
-        assert!(output.contains("Script running with cell ID"));
+        assert!(output.contains("Script running with cell ID"), "{output}");
         test.codex.shutdown_and_wait().await?;
         return Ok(());
     }

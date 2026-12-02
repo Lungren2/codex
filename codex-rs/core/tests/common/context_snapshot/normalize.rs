@@ -518,9 +518,11 @@ pub(super) fn portable_tool_schema(tool: &Value) -> Value {
     }
     if let Some(Value::String(wait)) =
         definition.pointer_mut("/parameters/properties/yield_time_ms/description")
-        && (wait == UNIX_WAIT || wait == WINDOWS_WAIT)
+        && let Some(common) = wait
+            .strip_prefix(UNIX_WAIT)
+            .or_else(|| wait.strip_prefix(WINDOWS_WAIT))
     {
-        *wait = "<PLATFORM_WAIT_GUIDANCE>".to_string();
+        *wait = format!("<PLATFORM_WAIT_GUIDANCE>{common}");
     }
     stable
 }
@@ -534,6 +536,12 @@ pub(super) fn is_bundled_model_instructions(text: &str) -> bool {
                     .expect("bundled model catalog")
                     .models
                     .into_iter()
+                    .map(|model| {
+                        codex_models_manager::model_info::with_config_overrides(
+                            model,
+                            &Default::default(),
+                        )
+                    })
                     .filter_map(|model| model.model_messages?.instructions_template)
                     .collect()
             })

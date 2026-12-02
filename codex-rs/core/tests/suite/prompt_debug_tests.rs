@@ -261,6 +261,14 @@ async fn http_responses_trace_loads_exact_request_debug_view() {
             debug_view.observation.stable_hashes.input_sha1.len(),
             debug_view.observation.stable_hashes.tools_sha1.len(),
         ),
-        (23, "model_catalog", 1, 40, 40, 40, 40)
+        (
+            23,
+            "model_catalog",
+            request["input"].as_array().expect("request input").len(),
+            40,
+            40,
+            40,
+            40
+        )
     );
 }

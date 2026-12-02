@@ -63,7 +63,7 @@ async fn responses_lite_uses_input_items_for_instructions_and_tools() -> Result<
             let base_index =
                 usize::from(order == ExperimentalResponsesLitePrefixOrder::ToolsThenBase);
             assert_eq!(
-                input[base_index],
+                responses::strip_response_item_ids_from_json(input[base_index].clone()),
                 serde_json::json!({
                     "type": "message",
                     "role": "developer",
