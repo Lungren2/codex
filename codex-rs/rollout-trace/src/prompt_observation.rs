@@ -346,9 +346,7 @@ fn read_payload(bundle_dir: &Path, trace: &RolloutTrace, payload_id: &str) -> Re
         .raw_payloads
         .get(payload_id)
         .with_context(|| format!("missing raw payload {payload_id}"))?;
-    let path = bundle_dir.join(&payload.path);
-    let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-    serde_json::from_slice(&bytes).with_context(|| format!("decode {}", path.display()))
+    crate::PayloadReader::new(bundle_dir).read_json(payload)
 }
 
 fn inventory_input_item(

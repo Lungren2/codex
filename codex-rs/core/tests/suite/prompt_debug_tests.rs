@@ -7,7 +7,13 @@ use codex_core::ResponseEvent;
 use codex_core::build_prompt_input;
 use codex_core::config::ConfigBuilder;
 use codex_core::config::ConfigOverrides;
+use codex_extension_api::ContextContributor;
+use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
+use codex_extension_api::RenderedWorldStateFragment;
+use codex_extension_api::WorldStateContributionInput;
+use codex_extension_api::WorldStateSectionContribution;
+use codex_extension_api::input_text;
 use codex_home::CodexHomeUserInstructionsProvider;
 use codex_login::auth::AgentIdentityAuthPolicy;
 use codex_model_provider_info::ModelProviderInfo;
@@ -32,6 +38,7 @@ use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
 use core_test_support::responses::strip_metadata;
 use core_test_support::responses::strip_response_item_id;
+use core_test_support::responses::user_message_item;
 use core_test_support::responses_metadata;
 use core_test_support::skip_if_no_network;
 use futures::StreamExt;
@@ -41,6 +48,30 @@ use tempfile::TempDir;
 const TEST_INSTRUCTIONS: &str = "Global test instructions";
 const TEST_INSTALLATION_ID: &str = "11111111-1111-4111-8111-111111111111";
 const TEST_WINDOW_ID: &str = "test-thread:0";
+const STEP_REMINDER: &str = "Fresh step reminder";
+
+struct StepReminder;
+
+impl ContextContributor for StepReminder {
+    fn contribute_world_state<'a>(
+        &'a self,
+        _input: WorldStateContributionInput<'a>,
+    ) -> ExtensionFuture<'a, Vec<WorldStateSectionContribution>> {
+        Box::pin(async {
+            vec![
+                WorldStateSectionContribution::new("step_reminder", |_| {
+                    let reminder = RenderedWorldStateFragment::new(
+                        "developer",
+                        ("", ""),
+                        input_text(STEP_REMINDER),
+                    );
+                    (None, Some(reminder))
+                })
+                .without_full_context(),
+            ]
+        })
+    }
+}
 
 #[tokio::test]
 async fn build_prompt_input_includes_context_and_user_message() -> Result<()> {
@@ -59,6 +90,8 @@ async fn build_prompt_input_includes_context_and_user_message() -> Result<()> {
     let user_instructions_provider = Arc::new(CodexHomeUserInstructionsProvider::new(
         config.codex_home.clone(),
     ));
+    let mut extensions = ExtensionRegistryBuilder::new();
+    extensions.prompt_contributor(Arc::new(StepReminder));
     let input = build_prompt_input(
         config,
         vec![UserInput::Text {
@@ -66,31 +99,23 @@ async fn build_prompt_input_includes_context_and_user_message() -> Result<()> {
             text_elements: Vec::new(),
         }],
         /*state_db*/ None,
-        Arc::new(ExtensionRegistryBuilder::new().build()),
+        Arc::new(extensions.build()),
         user_instructions_provider,
     )
     .await?;
 
-    let expected_user_message = ResponseItem::Message {
-        status: None,
-        encrypted_content: None,
-        id: None,
-        role: "user".to_string(),
-        content: vec![ContentItem::InputText {
-            text: "hello from debug prompt".to_string(),
-        }],
-        phase: None,
-        internal_chat_message_metadata_passthrough: None,
+    let [initial_context @ .., user_message, reminder] = input.as_slice() else {
+        panic!("expected user input followed by step context");
     };
     assert_eq!(
-        input
-            .last()
-            .cloned()
-            .map(strip_metadata)
-            .map(strip_response_item_id),
-        Some(expected_user_message)
+        strip_response_item_id(strip_metadata(user_message.clone())),
+        user_message_item("hello from debug prompt")
     );
-    assert!(input.iter().any(|item| {
+    assert!(
+        matches!(reminder, ResponseItem::Message { role, content, .. }
+        if role == "developer" && content == &[input_text(STEP_REMINDER)])
+    );
+    let contains_text = |item: &ResponseItem, needle: &str| {
         let ResponseItem::Message { content, .. } = item else {
             return false;
         };
@@ -101,9 +126,19 @@ async fn build_prompt_input_includes_context_and_user_message() -> Result<()> {
             else {
                 return false;
             };
-            text.contains(TEST_INSTRUCTIONS)
+            text.contains(needle)
         })
-    }));
+    };
+    assert!(
+        initial_context
+            .iter()
+            .any(|item| contains_text(item, TEST_INSTRUCTIONS))
+    );
+    assert!(
+        !initial_context
+            .iter()
+            .any(|item| contains_text(item, STEP_REMINDER))
+    );
     Ok(())
 }
 
@@ -148,10 +183,10 @@ async fn http_responses_trace_loads_exact_request_debug_view() {
         SessionSource::Exec,
     );
     let client = ModelClient::new(
-        /*auth_manager*/ None,
+        codex_model_provider::create_model_provider(provider, /*auth_manager*/ None),
         AgentIdentityAuthPolicy::JwtOnly,
         thread_id,
-        provider,
+        codex_thread_context_ids_test_support::thread_context_ids(),
         SessionSource::Exec,
         "test_originator".to_string(),
         config.model_verbosity,
@@ -164,7 +199,7 @@ async fn http_responses_trace_loads_exact_request_debug_view() {
         /*output_token_replay_enabled*/ false,
         /*attestation_provider*/ None,
         config.http_client_factory(),
-        codex_model_provider::WorkspaceRoutingContext::new(config.chatgpt_base_url.clone()),
+        config.workspace_routing_context(),
         Vec::new(),
     );
     let thread_id = thread_id.to_string();
@@ -218,7 +253,7 @@ async fn http_responses_trace_loads_exact_request_debug_view() {
         })
         .expect("record turn start");
     let inference_trace = InferenceTraceContext::enabled(
-        writer,
+        Arc::clone(&writer),
         thread_id,
         "turn-1".to_string(),
         model_info.slug.clone(),
@@ -228,7 +263,7 @@ async fn http_responses_trace_loads_exact_request_debug_view() {
     let mut client_session = client.new_session();
     let mut stream = client_session
         .stream(
-            &prompt,
+            &Arc::new(prompt),
             &model_info,
             &session_telemetry,
             config.model_reasoning_effort.clone(),
@@ -247,6 +282,7 @@ async fn http_responses_trace_loads_exact_request_debug_view() {
         }
     }
 
+    writer.flush().expect("publish HTTP trace");
     let request = response_mock.single_request().body_json();
     let debug_view = load_prompt_request_debug_view(trace_dir.path(), None)
         .expect("load prompt request debug view from HTTP trace");
