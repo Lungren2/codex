@@ -30,6 +30,7 @@ use crate::context::world_state::TopLevelToolsState;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::format_agent_paths;
 use crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE;
+use codex_config::types::ExperimentalResponsesLitePrefixOrder;
 use codex_connectors::AppToolPolicyEvaluator;
 use codex_extension_api::WorldStateContributionInput;
 use codex_features::Feature;
@@ -218,9 +219,20 @@ impl Session {
             if let Some(entries) = step_context.tool_router.exec_definitions() {
                 top_level = top_level.with_incremental_exec_tools(Some(entries));
             }
-            world_state.add_section(top_level);
+            // Incremental windows persist their prefix here, before the request builder runs.
+            if model_info.use_responses_lite
+                && turn_context.config.experimental_responses_lite_prefix_order
+                    == ExperimentalResponsesLitePrefixOrder::BaseThenTools
+            {
+                world_state.add_section(model_state);
+                world_state.add_section(top_level);
+            } else {
+                world_state.add_section(top_level);
+                world_state.add_section(model_state);
+            }
+        } else {
+            world_state.add_section(model_state);
         }
-        world_state.add_section(model_state);
         let token_budget_enabled = turn_context.config.features.enabled(Feature::TokenBudget)
             && step_context
                 .settings

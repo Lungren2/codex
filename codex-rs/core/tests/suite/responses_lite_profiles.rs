@@ -2,8 +2,12 @@ use super::*;
 use codex_config::types::ExperimentalResponsesLitePrefixOrder;
 use pretty_assertions::assert_eq;
 
+#[test_case::test_case(true; "incremental_tools")]
+#[test_case::test_case(false; "request_tools")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_lite_uses_input_items_for_instructions_and_tools() -> Result<()> {
+async fn responses_lite_uses_input_items_for_instructions_and_tools(
+    incremental_tools: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let fixed_cwd = codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(
@@ -31,6 +35,10 @@ async fn responses_lite_uses_input_items_for_instructions_and_tools() -> Result<
                 model_info.use_responses_lite = true;
             })
             .with_config(move |config| {
+                config
+                    .features
+                    .set_enabled(codex_features::Feature::IncrementalTools, incremental_tools)
+                    .expect("configure tool layout");
                 config.cwd = configured_cwd;
                 config.base_instructions = Some("test instructions".to_string());
                 config.experimental_responses_lite_prefix_order = order;
