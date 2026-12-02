@@ -3,12 +3,21 @@ on:
   push:
     branches: [codex/verify-writing-baseline]
   workflow_dispatch:
+    inputs:
+      reference_commit:
+        description: Optional upstream commit to compare on the same Windows image
+        required: false
+        type: string
+      test_filter:
+        description: Optional Nextest filter for a reference comparison
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: fork-core-protocol-${{ github.ref }}
+  group: fork-core-protocol-${{ github.ref }}-${{ inputs.reference_commit }}
   cancel-in-progress: true
 
 jobs:
@@ -34,6 +43,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          ref: ${{ inputs.reference_commit || github.sha }}
       - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582
       - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29
         with:
@@ -56,7 +66,7 @@ jobs:
           "CARGO_TARGET_DIR=$env:RUNNER_TEMP/cargo-target" >> $env:GITHUB_ENV
       - name: Build test helpers
         run: |
-          cargo build --locked --profile dev-small -p codex-config-schema --bin codex-write-config-schema -p codex-cli -p codex-exec -p codex-code-mode-host -p codex-rmcp-client -p codex-windows-sandbox --bin codex --bin codex-exec --bin codex-code-mode-host --bin test_stdio_server --bin test_streamable_http_server --bin codex-windows-managed-deny-probe --bin codex-command-runner --bin codex-windows-sandbox-setup
+          cargo build --locked --profile dev-small -p codex-message-board-mcp --bin codex-message-board-mcp -p codex-config-schema --bin codex-write-config-schema -p codex-cli -p codex-exec -p codex-code-mode-host -p codex-rmcp-client -p codex-windows-sandbox --bin codex --bin codex-exec --bin codex-code-mode-host --bin test_stdio_server --bin test_streamable_http_server --bin codex-windows-managed-deny-probe --bin codex-command-runner --bin codex-windows-sandbox-setup
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:CARGO_TARGET_DIR/dev-small/codex-write-config-schema.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -92,6 +102,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          ref: ${{ inputs.reference_commit || github.sha }}
       - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582
       - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29
         with:
@@ -107,13 +118,16 @@ jobs:
       - name: Run partition
         env:
           INSTA_UPDATE: new
+          REFERENCE_FILTER: ${{ inputs.test_filter }}
         working-directory: codex-rs
         run: |
           $inputs = "$env:RUNNER_TEMP/test-inputs"
           foreach ($file in Get-ChildItem "$inputs/helpers/*.exe") {
             [Environment]::SetEnvironmentVariable("CARGO_BIN_EXE_$($file.BaseName)", $file.FullName, 'Process')
           }
-          just test --archive-file "$inputs/tests.tar.zst" --workspace-remap "$PWD" --partition hash:${{ matrix.shard }}/4 --test-threads 4
+          $filterArgs = @()
+          if ($env:REFERENCE_FILTER) { $filterArgs = @("-E", $env:REFERENCE_FILTER) }
+          just test @filterArgs --archive-file "$inputs/tests.tar.zst" --workspace-remap "$PWD" --partition hash:${{ matrix.shard }}/4 --test-threads 4
       - name: Save snapshot differences for review
         if: failure()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f

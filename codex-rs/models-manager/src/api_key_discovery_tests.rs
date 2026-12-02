@@ -68,7 +68,7 @@ async fn api_key_discovery_flag_controls_fetches_and_cached_catalogs() {
     assert_eq!(
         manager.get_model_info(&bundled_model.slug, &config).await,
         CatalogModel {
-            model: bundled_model.clone().into(),
+            model: crate::model_info::with_config_overrides(bundled_model.clone(), &config).into(),
             origin: ModelOrigin::Bundled,
         }
     );

@@ -16,10 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=c40c1ebd54ded71a):
-        - namespace/functions; hash=aca887ef399aebba
+00:additional_tools/developer (2; hash=e4f3b0604f6fa025):
+        - namespace/functions; hash=6c5f4c3f4b707291
           - function/exec_command
           - function/write_stdin
+          - function/read_command_output
           - function/request_user_input
           - custom/apply_patch
           - function/view_image
@@ -45,6 +46,7 @@ Settings:
 07:message/developer:
     The following tools are no longer available. Do not call them:
     - functions.exec_command
+    - functions.read_command_output
     - functions.write_stdin
 08:message/user:
     <ENVIRONMENT_CONTEXT>
@@ -56,8 +58,8 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=4f95a0a93c66dfca):
-        - namespace/functions; hash=e61b39bab731172a
+00:additional_tools/developer (2; hash=05ff58a8e7852df0):
+        - namespace/functions; hash=f15c3d4e2ac6bf3a
           - function/update_plan
           - function/request_user_input
           - custom/apply_patch

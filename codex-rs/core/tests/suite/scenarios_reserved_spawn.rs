@@ -213,9 +213,14 @@ async fn prepared_child_instructions_preserve_native_inheritance(
     assert_eq!(
         prepared.base_instructions,
         BaseInstructions {
-            text: custom_base
-                .map(str::to_owned)
-                .unwrap_or_else(|| codex_prompts::render_model_instructions(parent_model)),
+            text: custom_base.map(str::to_owned).unwrap_or_else(|| {
+                codex_prompts::render_model_instructions(
+                    &codex_models_manager::model_info::with_config_overrides(
+                        parent_model.clone(),
+                        &Default::default(),
+                    ),
+                )
+            }),
             provenance: Some(match custom_base {
                 Some(_) => BaseInstructionsProvenance::Custom,
                 None => BaseInstructionsProvenance::Model {
@@ -248,9 +253,14 @@ async fn prepared_child_instructions_preserve_native_inheritance(
         .iter()
         .find(|model| model.slug == CHILD_MODEL)
         .context("child model")?;
-    let expected_base = custom_base
-        .map(str::to_owned)
-        .unwrap_or_else(|| codex_prompts::render_model_instructions(child_model));
+    let expected_base = custom_base.map(str::to_owned).unwrap_or_else(|| {
+        codex_prompts::render_model_instructions(
+            &codex_models_manager::model_info::with_config_overrides(
+                child_model.clone(),
+                &Default::default(),
+            ),
+        )
+    });
     assert!(request.body_contains_text(&expected_base));
     assert!(request.body_contains_text(subagent_developer.unwrap_or(PARENT_DEVELOPER)));
     assert_eq!(
