@@ -46,7 +46,7 @@ static TEST_BINARY_DISPATCH: Option<codex_test_binary_support::TestBinaryDispatc
             use codex_test_binary_support::TestBinaryDispatchMode;
             if arg == Some(codex_exec_server::CODEX_FS_HELPER_ARG1)
                 || arg == Some(codex_apply_patch::CODEX_CORE_APPLY_PATCH_ARG1)
-                || exe == codex_sandboxing::landlock::CODEX_LINUX_SANDBOX_ARG0
+                || exe == codex_sandboxing::linux::CODEX_LINUX_SANDBOX_ARG0
             {
                 return TestBinaryDispatchMode::DispatchArg0Only;
             }

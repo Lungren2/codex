@@ -64,12 +64,19 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $helpers = New-Item -ItemType Directory "$env:RUNNER_TEMP/test-inputs/helpers"
           Copy-Item "$env:CARGO_TARGET_DIR/dev-small/*.exe" $helpers
+      - name: Preserve the tested runtime for the local launcher
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: windows-helpers
+          path: ${{ runner.temp }}/test-inputs/helpers
+          retention-days: 1
+          if-no-files-found: error
       - name: Compile core and protocol tests once
         run: cargo nextest archive --locked --cargo-profile dev-small -p codex-core -p codex-protocol -p codex-features -p codex-models-manager -p codex-rollout-trace --archive-file "$env:RUNNER_TEMP/test-inputs/tests.tar.zst"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: windows-test-inputs
-          path: ${{ runner.temp }}/test-inputs
+          path: ${{ runner.temp }}/test-inputs/tests.tar.zst
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
@@ -93,6 +100,10 @@ jobs:
         with:
           name: windows-test-inputs
           path: ${{ runner.temp }}/test-inputs
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: windows-helpers
+          path: ${{ runner.temp }}/test-inputs/helpers
       - name: Run partition
         env:
           INSTA_UPDATE: new
