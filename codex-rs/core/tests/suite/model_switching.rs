@@ -445,11 +445,7 @@ async fn model_change_respects_personality_opt_out_updates(
         .iter()
         .find(|text| text.contains("<model_switch>"))
         .expect("expected model switch message when model changes");
-    let expected_instructions = if personality.is_some() {
-        "Catalog instructions.\n# Personality\nCatalog style.\n# Rules\nKeep the rules."
-    } else {
-        "Catalog instructions.\n# Rules\nKeep the rules."
-    };
+    let expected_instructions = "Catalog instructions.\n# Rules\nKeep the rules.";
     assert!(model_switch.contains(expected_instructions));
     assert!(
         !developer_texts

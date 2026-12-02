@@ -29,6 +29,6 @@ fn default_mode_instructions_follow_user_input_tool_availability() {
         "Use the `request_user_input` tool only when it is listed in the available tools"
     ));
     assert!(
-        default_instructions.contains("Ask the user directly with one concise plain-text question")
+        default_instructions.contains("If clarification is required but `request_user_input` is unavailable, ask one concise plain-text question.")
     );
 }

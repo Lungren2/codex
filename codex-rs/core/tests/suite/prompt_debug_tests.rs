@@ -122,22 +122,13 @@ async fn http_responses_trace_loads_exact_request_debug_view() {
     .await;
     let provider = ModelProviderInfo {
         name: "trace-test".into(),
-        base_url: Some(format!("{}/v1", server.uri())),
-        env_key: None,
-        env_key_instructions: None,
-        experimental_bearer_token: None,
-        auth: None,
-        aws: None,
-        wire_api: WireApi::Responses,
-        query_params: None,
-        http_headers: None,
-        env_http_headers: None,
         request_max_retries: Some(0),
         stream_max_retries: Some(0),
         stream_idle_timeout_ms: Some(5_000),
-        websocket_connect_timeout_ms: None,
-        requires_openai_auth: false,
-        supports_websockets: false,
+        ..codex_model_provider_info::create_oss_provider_with_base_url(
+            &format!("{}/v1", server.uri()),
+            WireApi::Responses,
+        )
     };
     let codex_home = TempDir::new().expect("create codex home");
     let config = Arc::new(load_default_config_for_test(&codex_home).await);
@@ -164,13 +155,17 @@ async fn http_responses_trace_loads_exact_request_debug_view() {
         SessionSource::Exec,
         "test_originator".to_string(),
         config.model_verbosity,
+        /*content_item_kinds_enabled*/ false,
+        /*reasoning_effort_override_enabled*/ false,
         /*enable_request_compression*/ false,
         /*include_timing_metrics*/ false,
         /*beta_features_header*/ None,
-        /*item_ids_enabled*/ false,
         /*concurrent_reasoning_summaries_enabled*/ false,
+        /*output_token_replay_enabled*/ false,
         /*attestation_provider*/ None,
         config.http_client_factory(),
+        codex_model_provider::WorkspaceRoutingContext::new(config.chatgpt_base_url.clone()),
+        Vec::new(),
     );
     let thread_id = thread_id.to_string();
     let responses_metadata = responses_metadata(
@@ -183,20 +178,21 @@ async fn http_responses_trace_loads_exact_request_debug_view() {
         /*parent_thread_id*/ None,
         TestCodexResponsesRequestKind::Turn,
     );
-    let prompt = Prompt {
-        input: vec![ResponseItem::Message {
-            id: None,
-            role: "user".to_string(),
-            content: vec![ContentItem::InputText {
-                text: "trace this request".to_string(),
-            }],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
+    let mut prompt = Prompt::default();
+    prompt.input = vec![ResponseItem::Message {
+        id: None,
+        role: "user".to_string(),
+        content: vec![ContentItem::InputText {
+            text: "trace this request".to_string(),
         }],
-        base_instructions: BaseInstructions {
-            text: "trace base instructions".to_string(),
-        },
-        ..Default::default()
+        phase: None,
+        encrypted_content: None,
+        status: None,
+        internal_chat_message_metadata_passthrough: None,
+    }];
+    prompt.base_instructions = BaseInstructions {
+        text: "trace base instructions".to_string(),
+        provenance: None,
     };
     let trace_dir = TempDir::new().expect("create trace dir");
     let writer = Arc::new(

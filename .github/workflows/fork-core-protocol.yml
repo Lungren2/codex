@@ -1,0 +1,93 @@
+name: Fork core and protocol
+on:
+  push:
+    branches: [codex/verify-writing-baseline]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-core-protocol-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: codex-rs
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_DEV_SMALL_CODEGEN_UNITS: "256"
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_DIR: ${{ github.workspace }}/.ci-sccache
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582
+      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29
+        with:
+          tool: nextest@0.9.103,sccache
+      - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: |
+            .ci-sccache
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: fork-core-windows-${{ hashFiles('codex-rs/Cargo.lock', 'codex-rs/rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: |
+            fork-core-windows-${{ hashFiles('codex-rs/Cargo.lock', 'codex-rs/rust-toolchain.toml') }}-
+      - uses: ./.github/actions/setup-rusty-v8
+        with:
+          target: x86_64-pc-windows-msvc
+      - name: Set build paths
+        run: |
+          "RUSTC_WRAPPER=$((Get-Command sccache).Source)" >> $env:GITHUB_ENV
+          "CARGO_TARGET_DIR=$env:RUNNER_TEMP/cargo-target" >> $env:GITHUB_ENV
+      - name: Build test helpers
+        run: |
+          cargo build --locked --profile dev-small -p codex-cli -p codex-exec -p codex-code-mode-host -p codex-rmcp-client -p codex-windows-sandbox --bin codex --bin codex-exec --bin codex-code-mode-host --bin test_stdio_server --bin test_streamable_http_server --bin codex-windows-managed-deny-probe --bin codex-command-runner --bin codex-windows-sandbox-setup
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $helpers = New-Item -ItemType Directory "$env:RUNNER_TEMP/test-inputs/helpers"
+          Copy-Item "$env:CARGO_TARGET_DIR/dev-small/*.exe" $helpers
+      - name: Compile core and protocol tests once
+        run: cargo nextest archive --locked --cargo-profile dev-small -p codex-core -p codex-protocol --archive-file "$env:RUNNER_TEMP/test-inputs/tests.tar.zst"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: windows-test-inputs
+          path: ${{ runner.temp }}/test-inputs
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  test:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582
+      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29
+        with:
+          tool: nextest@0.9.103,just@1.51.0
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: windows-test-inputs
+          path: ${{ runner.temp }}/test-inputs
+      - name: Run partition
+        working-directory: codex-rs
+        run: |
+          $inputs = "$env:RUNNER_TEMP/test-inputs"
+          foreach ($file in Get-ChildItem "$inputs/helpers/*.exe") {
+            [Environment]::SetEnvironmentVariable("CARGO_BIN_EXE_$($file.BaseName)", $file.FullName, 'Process')
+          }
+          just test --archive-file "$inputs/tests.tar.zst" --workspace-remap "$PWD" --partition hash:${{ matrix.shard }}/4 --test-threads 4

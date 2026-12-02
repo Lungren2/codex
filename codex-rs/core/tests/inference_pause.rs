@@ -4,6 +4,7 @@ use anyhow::Result;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_features::Feature;
+use codex_file_system::WriteFileOptions;
 use codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem;
 use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
 use codex_protocol::dynamic_tools::DynamicToolResponse;
@@ -331,7 +332,12 @@ async fn foreground_command_suspends_inference_until_exit(resolution: Resolution
         .await;
         assert_eq!(mock.requests().len(), 2);
         test.fs()
-            .write_file(&gate, b"release".to_vec(), /*sandbox*/ None)
+            .write_file(
+                &gate,
+                b"release".to_vec(),
+                WriteFileOptions::default(),
+                /*sandbox*/ None,
+            )
             .await?;
         wait_for_event(&test.codex, |event| {
             matches!(event, EventMsg::ExecCommandEnd(_))
@@ -364,7 +370,12 @@ async fn foreground_command_suspends_inference_until_exit(resolution: Resolution
     .await;
     assert_eq!(mock.requests().len(), 1);
     test.fs()
-        .write_file(&gate, b"release".to_vec(), /*sandbox*/ None)
+        .write_file(
+            &gate,
+            b"release".to_vec(),
+            WriteFileOptions::default(),
+            /*sandbox*/ None,
+        )
         .await?;
     let mut end_exit = None;
     let mut turn_complete = false;

@@ -1,4 +1,3 @@
-use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::openai_models::ConfigShellToolType;
 use codex_protocol::openai_models::ModelInfo;
@@ -14,7 +13,6 @@ use codex_utils_output_truncation::approx_bytes_for_tokens;
 use tracing::warn;
 
 pub const BASE_INSTRUCTIONS: &str = include_str!("../prompt.md");
-const PERSONALITY_SECTION_HEADER: &str = "# Personality";
 
 pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig) -> ModelInfo {
     if let Some(context_window) = config.model_context_window {
@@ -46,52 +44,85 @@ pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig)
     if let Some(base_instructions) = &config.base_instructions {
         let model_messages = model.model_messages.get_or_insert_default();
         model_messages.instructions_template = Some(base_instructions.clone());
-    } else if config.personality == Some(Personality::None)
-        && let Some(instructions_template) = model
-            .model_messages
-            .as_mut()
-            .and_then(|messages| messages.instructions_template.as_mut())
+    } else if let Some(instructions_template) = model
+        .model_messages
+        .as_mut()
+        .and_then(|messages| messages.instructions_template.as_mut())
     {
-        *instructions_template = strip_personality_section(std::mem::take(instructions_template));
+        *instructions_template = without_catalog_writing_guidance(instructions_template);
     }
 
     model
 }
 
-fn strip_personality_section(mut instructions: String) -> String {
-    let mut section_start = None;
-    let mut section_end = None;
-    let mut offset = 0;
-
-    for line_with_ending in instructions.split_inclusive('\n') {
-        let line = match line_with_ending.strip_suffix('\n') {
-            Some(line) => line.strip_suffix('\r').unwrap_or(line),
-            None => line_with_ending,
-        };
-        if section_start.is_some() {
-            if is_h1_heading(line) {
-                section_end = Some(offset);
-                break;
+// Catalogs use different heading levels and place operational sections under Personality.
+// Decide at each heading so those sections survive changes in the catalog layout.
+fn without_catalog_writing_guidance(instructions: &str) -> String {
+    let mut output = String::with_capacity(instructions.len());
+    let mut omit = false;
+    let mut reply_guidance = false;
+    let mut fence = None;
+    for line in instructions.split_inclusive('\n') {
+        let trimmed = line.trim_end();
+        let marker = trimmed.trim_start();
+        if let Some((delimiter, length)) = fence {
+            if marker.len() >= length && marker.bytes().all(|byte| byte == delimiter) {
+                fence = None;
             }
-        } else if line == PERSONALITY_SECTION_HEADER {
-            section_start = Some(offset);
+        } else if marker.starts_with("```") || marker.starts_with("~~~") {
+            let delimiter = marker.as_bytes()[0];
+            fence = Some((
+                delimiter,
+                marker.bytes().take_while(|&b| b == delimiter).count(),
+            ));
+        } else if let Some((hashes, title)) = trimmed.split_once(' ')
+            && (1..=6).contains(&hashes.len())
+            && hashes.bytes().all(|byte| byte == b'#')
+        {
+            let title = title.trim().to_ascii_lowercase();
+            reply_guidance = matches!(
+                title.as_str(),
+                "intermediate commentary"
+                    | "intermediary updates"
+                    | "final answer"
+                    | "final answer instructions"
+            );
+            omit = matches!(
+                title.as_str(),
+                "personality"
+                    | "writing style"
+                    | "technical communication"
+                    | "writing pr descriptions"
+                    | "presenting your work and final message"
+                    | "final answer structure and style guidelines"
+            );
+        } else if reply_guidance
+            && [
+                "Apply the \"## Writing style\" guidelines above",
+                "Write the final answer and all other human-facing material anew",
+                "Skip routine process and conclusions",
+                "In your final answer back to the user, focus on the most important information",
+                "In your final answer, you keep the light on",
+                "You suggest follow ups if useful",
+                "When you talk about your work, you use plain",
+                "Never overwhelm the user with answers",
+                "Never praise your plan by contrasting",
+                "Never talk about goblins,",
+                "Tone of your final answer must match your personality.",
+                "Tone of your updates must match your personality.",
+                "You treat messages to the user while you are working as a place to think out loud",
+                "When working for a while, you keep updates informative and varied",
+            ]
+            .iter()
+            .any(|prefix| trimmed.trim_start_matches("- ").starts_with(prefix))
+        {
+            continue;
         }
-        offset += line_with_ending.len();
+        if !omit {
+            output.push_str(line);
+        }
     }
-
-    if let Some(section_start) = section_start {
-        let section_end = section_end.unwrap_or(instructions.len());
-        instructions.replace_range(section_start..section_end, "");
-    }
-
-    instructions
-}
-
-fn is_h1_heading(line: &str) -> bool {
-    let Some(rest) = line.strip_prefix('#') else {
-        return false;
-    };
-    rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t')
+    output
 }
 
 /// Build a minimal fallback model descriptor for missing/unknown slugs.

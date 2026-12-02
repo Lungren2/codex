@@ -1,5 +1,6 @@
 use super::*;
 use codex_config::types::ExperimentalResponsesLitePrefixOrder;
+use pretty_assertions::assert_eq;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn responses_lite_uses_input_items_for_instructions_and_tools() -> Result<()> {

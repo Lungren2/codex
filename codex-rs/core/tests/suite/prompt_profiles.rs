@@ -5,7 +5,7 @@ use core_test_support::test_codex::test_codex;
 use pretty_assertions::assert_eq;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn default_request_preserves_the_stock_catalog_instructions() -> Result<()> {
+async fn default_request_omits_catalog_writing_guidance() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     const INSTRUCTIONS: &str = "Base instructions.\n\n## Personality\nUse a professional tone.\n\n## Presenting your work and final message\nSummarize the changes.";
@@ -32,7 +32,7 @@ async fn default_request_preserves_the_stock_catalog_instructions() -> Result<()
     test.submit_turn("hello").await?;
     assert_eq!(
         response_mock.single_request().instructions_text(),
-        INSTRUCTIONS
+        "Base instructions.\n\n"
     );
     Ok(())
 }

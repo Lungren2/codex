@@ -135,21 +135,22 @@ fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
 }
 
 #[test]
-fn personality_none_strips_catalog_instruction_sources_through_the_next_h1() {
+fn catalog_writing_sections_are_removed_at_any_heading_level() {
     let config = config_with_personality(Some(Personality::None));
     for (instructions, expected) in [
         (
             "Intro\n\n# Personality\n\nRemove me\n\n## Writing Style\n\nRemove me too\n\n# Safety\n\nKeep me",
             "Intro\n\n# Safety\n\nKeep me",
         ),
-        ("Intro\n\n# Personality\n\nRemove me", "Intro\n\n"),
         (
-            "Intro\n\n## Personality\n\nKeep me",
-            "Intro\n\n## Personality\n\nKeep me",
+            "# Writing style\nStyle.\n```md\n# Example\n```\n## Final answer\n- Tone of your final answer must match your personality.\nDisclose failures.\n### Formatting rules\nLink format.",
+            "## Final answer\nDisclose failures.\n### Formatting rules\nLink format.",
         ),
+        ("Intro\n\n# Personality\n\nRemove me", "Intro\n\n"),
+        ("Intro\n\n## Personality\n\nRemove me", "Intro\n\n"),
         (
-            "Intro\n\n# Personality \n\nKeep me",
-            "Intro\n\n# Personality \n\nKeep me",
+            "Intro\n\n# Personality \nRemove me\n## Intermediate commentary\nKeep me",
+            "Intro\n\n## Intermediate commentary\nKeep me",
         ),
         (
             "Intro\r\n\r\n# Personality\r\n\r\nRemove me\r\n\r\n## Writing Style\r\n\r\nRemove me too\r\n\r\n# General\r\n\r\nKeep me",
@@ -194,7 +195,7 @@ fn personality_none_strips_catalog_instruction_sources_through_the_next_h1() {
 }
 
 #[test]
-fn baked_personality_section_is_preserved_without_explicit_none() {
+fn catalog_writing_filter_applies_to_default_and_legacy_personalities() {
     let instructions = "Intro\n# Personality\nKeep me\n# General\nKeep me too";
     let configs = [
         config_with_personality(/*personality*/ None),
@@ -212,7 +213,7 @@ fn baked_personality_section_is_preserved_without_explicit_none() {
 
         assert_eq!(
             render_model_instructions(&with_config_overrides(model, &config)),
-            instructions
+            "Intro\n# General\nKeep me too"
         );
     }
 }

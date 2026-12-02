@@ -217,7 +217,14 @@ async fn resume_switches_models_preserves_base_instructions(
         .await?;
     wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
     let initial_instructions = initial_mock.single_request().instructions_text();
-    assert_eq!(initial_instructions, legacy_instructions);
+    assert_eq!(
+        initial_instructions,
+        if custom_base_instructions {
+            legacy_instructions
+        } else {
+            "Legacy model instructions\n"
+        }
+    );
 
     let resumed_mock = mount_sse_sequence(
         &server,

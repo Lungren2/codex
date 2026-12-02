@@ -55,7 +55,7 @@ fn read_only_text_turn(
 #[test_case(Some("none"), Some(false); "none with removed feature disabled")]
 #[test_case(Some("none"), Some(true); "none with removed feature enabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn config_personality_controls_baked_personality_section(
+async fn catalog_writing_is_removed_for_default_and_legacy_config(
     personality: Option<&'static str>,
     legacy_feature_setting: Option<bool>,
 ) -> anyhow::Result<()> {
@@ -92,12 +92,10 @@ async fn config_personality_controls_baked_personality_section(
 
     wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
-    let expected = if personality == Some("none") {
+    assert_eq!(
+        resp_mock.single_request().instructions_text(),
         "Base instructions\n# General\nGeneral instructions"
-    } else {
-        "Base instructions\n# Personality\nBaked personality\n## Writing Style\nNested writing style\n# General\nGeneral instructions"
-    };
-    assert_eq!(resp_mock.single_request().instructions_text(), expected);
+    );
 
     Ok(())
 }
