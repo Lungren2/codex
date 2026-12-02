@@ -19,12 +19,18 @@ jobs:
       run:
         working-directory: codex-rs
     env:
+      # V8's nested Chromium fixtures can exceed MAX_PATH under the runner's user profile.
+      CARGO_HOME: 'D:\c'
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "3"
       CARGO_PROFILE_DEV_SMALL_CODEGEN_UNITS: "256"
       SCCACHE_CACHE_SIZE: 2G
       SCCACHE_DIR: ${{ github.workspace }}/.ci-sccache
     steps:
+      - name: Enable long Git checkout paths
+        run: git config --global core.longpaths true
+        working-directory: ${{ runner.temp }}
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
@@ -36,8 +42,8 @@ jobs:
         with:
           path: |
             .ci-sccache
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
+            D:/c/registry/cache
+            D:/c/git/db
           key: fork-core-windows-${{ hashFiles('codex-rs/Cargo.lock', 'codex-rs/rust-toolchain.toml') }}-${{ github.sha }}
           restore-keys: |
             fork-core-windows-${{ hashFiles('codex-rs/Cargo.lock', 'codex-rs/rust-toolchain.toml') }}-
