@@ -47,49 +47,48 @@ async fn responses_lite_uses_input_items_for_instructions_and_tools(
 
         test.submit_turn("hello").await?;
 
-        let mut body = response_mock.single_request().body_json();
+        let body = response_mock.single_request().body_json();
         assert!(body.get("instructions").is_none());
         assert!(body.get("tools").is_none());
 
-        {
-            let input = body["input"]
-                .as_array_mut()
-                .context("Responses request input should be an array")?;
-            let observed_order = input[..2]
-                .iter()
-                .map(|item| item.get("type").and_then(Value::as_str))
-                .collect::<Vec<_>>();
-            let expected_order = match order {
-                ExperimentalResponsesLitePrefixOrder::ToolsThenBase => {
-                    vec![Some("additional_tools"), Some("message")]
-                }
-                ExperimentalResponsesLitePrefixOrder::BaseThenTools => {
-                    vec![Some("message"), Some("additional_tools")]
-                }
-            };
-            assert_eq!(observed_order, expected_order);
-            let base_index =
-                usize::from(order == ExperimentalResponsesLitePrefixOrder::ToolsThenBase);
-            assert_eq!(
-                responses::strip_metadata_from_json(responses::strip_response_item_ids_from_json(
-                    input[base_index].clone(),
-                )),
-                serde_json::json!({
-                    "type": "message",
-                    "role": "developer",
-                    "content": [{
-                        "type": "input_text",
-                        "text": "test instructions",
-                    }],
-                })
-            );
-        }
-        let tools = additional_tools(&body)?.to_vec();
+        let input = body["input"]
+            .as_array()
+            .context("Responses request input should be an array")?;
+        let observed_order = input[..2]
+            .iter()
+            .map(|item| item.get("type").and_then(Value::as_str))
+            .collect::<Vec<_>>();
+        let expected_order = match order {
+            ExperimentalResponsesLitePrefixOrder::ToolsThenBase => {
+                vec![Some("additional_tools"), Some("message")]
+            }
+            ExperimentalResponsesLitePrefixOrder::BaseThenTools => {
+                vec![Some("message"), Some("additional_tools")]
+            }
+        };
+        assert_eq!(observed_order, expected_order);
+        let base_index = usize::from(order == ExperimentalResponsesLitePrefixOrder::ToolsThenBase);
+        assert_eq!(
+            responses::strip_metadata_from_json(responses::strip_response_item_ids_from_json(
+                input[base_index].clone(),
+            )),
+            serde_json::json!({
+                "type": "message",
+                "role": "developer",
+                "content": [{
+                    "type": "input_text",
+                    "text": "test instructions",
+                }],
+            })
+        );
+        let tools = input[1 - base_index]["tools"]
+            .as_array()
+            .context("additional_tools should contain a tool list")?;
         assert!(!tools.is_empty());
         if let Some(canonical_tools) = canonical_tools.as_ref() {
-            assert_eq!(&tools, canonical_tools);
+            assert_eq!(tools, canonical_tools);
         } else {
-            canonical_tools = Some(tools);
+            canonical_tools = Some(tools.clone());
         }
     }
 
