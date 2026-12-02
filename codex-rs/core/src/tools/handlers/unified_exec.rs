@@ -66,6 +66,9 @@ pub(crate) fn terminal_session_for_input(
 #[derive(Debug, Deserialize)]
 pub(crate) struct ExecCommandArgs {
     pub(crate) cmd: String,
+    // Advisory metadata. An unrecognized declaration must not affect shell execution.
+    #[serde(default)]
+    working_state: serde_json::Value,
     #[serde(default)]
     shell: Option<String>,
     #[serde(default)]

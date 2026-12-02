@@ -3818,8 +3818,8 @@ async fn pre_tool_use_records_additional_context_for_exec_command() -> Result<()
 
     let server = start_mock_server().await;
     let call_id = "pretooluse-exec-command-context";
-    let command = "printf pre-tool-output".to_string();
-    let args = serde_json::json!({ "cmd": command });
+    let command = "echo pre-tool-output".to_string();
+    let args = serde_json::json!({ "cmd": command, "working_state": "decide" });
     let responses = mount_sse_sequence(
         &server,
         vec![
@@ -3847,14 +3847,39 @@ async fn pre_tool_use_records_additional_context_for_exec_command() -> Result<()
             write_pre_tool_use_hook(home, Some("^Bash$"), "context", pre_context)
                 .expect("failed to write pre tool use hook test fixture");
         })
-        .with_config(trust_discovered_hooks);
+        .with_config(|config| {
+            trust_discovered_hooks(config);
+            config.features.enable(Feature::WorkingState).unwrap();
+        });
     let test = builder.build(&server).await?;
 
     test.submit_turn("run the shell command with pre hook")
         .await?;
 
+    let inputs = read_pre_tool_use_hook_inputs(test.codex_home_path())?;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(
+        inputs[0]["tool_input"],
+        serde_json::json!({
+            "command": command,
+            "working_state": "decide",
+        })
+    );
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
+    let first_request = requests[0].body_json();
+    let exec_tool = first_request["tools"]
+        .as_array()
+        .expect("request tools")
+        .iter()
+        .find(|tool| tool["name"] == "exec_command")
+        .expect("exec_command should be advertised");
+    assert!(
+        exec_tool["parameters"]["properties"]["working_state"]["enum"]
+            .as_array()
+            .expect("working state choices")
+            .contains(&serde_json::json!("decide"))
+    );
     assert!(
         requests[1]
             .message_input_texts("developer")

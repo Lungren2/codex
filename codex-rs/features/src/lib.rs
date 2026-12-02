@@ -167,6 +167,8 @@ pub enum Feature {
     UnifiedExec,
     /// Allow unified exec commands to allocate an interactive terminal.
     UnifiedExecTty,
+    /// Let exec_command declare its current purpose to PreToolUse hooks.
+    WorkingState,
     /// Allow grouped rendering of complete numbered search output.
     GroupedSearchOutput,
     /// Allow diagnostic views and retrieval of their original command output.
@@ -1142,6 +1144,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         key: "shell_tool",
         stage: Stage::Stable,
         default_enabled: true,
+    },
+    FeatureSpec {
+        id: Feature::WorkingState,
+        key: "working_state",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
     },
     FeatureSpec {
         id: Feature::GroupedSearchOutput,

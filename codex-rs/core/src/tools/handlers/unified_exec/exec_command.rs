@@ -47,9 +47,11 @@ use super::preparation::ParsedExecCommand;
 
 // A byte limit is a conservative hard token bound even for byte-fallback tokenizers.
 const EXEC_COMMAND_REJECTION_MAX_BYTES: usize = 900;
+const WORKING_STATES: [&str; 5] = ["explore", "decide", "implement", "verify", "quiet"];
 
 #[derive(Clone, Copy)]
 pub(crate) struct ExecCommandHandlerOptions {
+    pub(crate) working_state: bool,
     pub(crate) allow_tty: bool,
     pub(crate) exec_permission_approvals_enabled: bool,
     pub(crate) include_environment_id: bool,
@@ -68,6 +70,7 @@ impl Default for ExecCommandHandler {
         Self {
             lifetime: ExecCommandLifetime::Interactive,
             options: ExecCommandHandlerOptions {
+                working_state: false,
                 allow_tty: true,
                 exec_permission_approvals_enabled: false,
                 include_environment_id: false,
@@ -114,6 +117,15 @@ impl ToolExecutor<ToolInvocation> for ExecCommandHandler {
         };
         if let ToolSpec::Function(spec) = &mut spec {
             let properties = spec.parameters.properties.get_or_insert_default();
+            if self.options.working_state {
+                properties.insert(
+                    "working_state".to_string(),
+                    JsonSchema::string_enum(
+                        WORKING_STATES.into_iter().map(serde_json::Value::from).collect(),
+                        Some("Label the purpose of this action: explore to get oriented, decide to settle a choice, implement to make a change, verify to check it, or quiet for routine work.".to_string()),
+                    ),
+                );
+            }
             if !self.options.allow_tty {
                 properties.remove("tty");
             }
@@ -371,12 +383,18 @@ impl CoreToolRuntime for ExecCommandHandler {
             return None;
         };
 
-        parse_arguments::<ExecCommandArgs>(arguments)
-            .ok()
-            .map(|args| PreToolUsePayload {
-                tool_name: HookToolName::bash(),
-                tool_input: serde_json::json!({ "command": args.cmd }),
-            })
+        let args = parse_arguments::<ExecCommandArgs>(arguments).ok()?;
+        let mut tool_input = serde_json::json!({ "command": args.cmd });
+        if self.options.working_state
+            && let Some(state) = args.working_state.as_str()
+            && WORKING_STATES.contains(&state)
+        {
+            tool_input["working_state"] = state.into();
+        }
+        Some(PreToolUsePayload {
+            tool_name: HookToolName::bash(),
+            tool_input,
+        })
     }
 
     fn pre_tool_use_cwd(
