@@ -153,6 +153,13 @@ jobs:
           $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/cargo-target"
           $selection = @('--locked', '--cargo-profile', 'dev-small', '-p', $env:TEST_PACKAGE)
           if ($env:TEST_TARGET) { $selection += @('--test', $env:TEST_TARGET) }
+          if ($env:TEST_PACKAGE -eq 'codex-config-schema' -and !$env:TEST_TARGET) {
+            just write-config-schema --locked --profile dev-small
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            git diff --exit-code -- core/config.schema.json
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $selection += '--no-tests=pass'
+          }
           just test @selection
           exit $LASTEXITCODE
       - name: Build the desktop runtime
