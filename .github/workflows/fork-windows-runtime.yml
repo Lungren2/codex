@@ -8,13 +8,19 @@ on:
         description: Full fork commit SHA to build
         required: true
         type: string
+      test_package:
+        description: Run just test for this Cargo package instead of packaging a runtime
+        type: string
+      test_target:
+        description: Optional integration test binary in the selected package
+        type: string
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: fork-windows-runtime-${{ inputs.revision || 'verification-head' }}
+  group: fork-windows-runtime-${{ inputs.revision || 'verification-head' }}-${{ inputs.test_package }}-${{ inputs.test_target }}
   cancel-in-progress: false
 
 jobs:
@@ -35,6 +41,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ inputs.revision }}
+          TEST_PACKAGE: ${{ inputs.test_package }}
+          TEST_TARGET: ${{ inputs.test_target }}
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
@@ -46,6 +54,11 @@ jobs:
             sha=$(gh api "$repo/git/ref/heads/$branch" --jq .object.sha)
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [[ -n "$TEST_PACKAGE" || -n "$TEST_TARGET" ]]; then
+            [[ "$TEST_PACKAGE" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]
+            [[ -z "$TEST_TARGET" || "$TEST_TARGET" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]
+            exit 0
+          fi
           tag="fork-win-$sha"
           asset="codex-windows-x64.zip"
           releases=$(gh api --paginate --slurp "$repo/releases?per_page=100")
@@ -125,7 +138,25 @@ jobs:
       - uses: ./.github/actions/setup-rusty-v8
         with:
           target: x86_64-pc-windows-msvc
+      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29
+        if: inputs.test_package != ''
+        with:
+          tool: nextest@0.9.103,just@1.51.0
+      - name: Run selected package tests
+        if: inputs.test_package != ''
+        working-directory: codex-rs
+        env:
+          TEST_PACKAGE: ${{ inputs.test_package }}
+          TEST_TARGET: ${{ inputs.test_target }}
+        run: |
+          $env:RUSTC_WRAPPER = (Get-Command sccache).Source
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/cargo-target"
+          $selection = @('--locked', '--cargo-profile', 'dev-small', '-p', $env:TEST_PACKAGE)
+          if ($env:TEST_TARGET) { $selection += @('--test', $env:TEST_TARGET) }
+          just test @selection
+          exit $LASTEXITCODE
       - name: Build and smoke the desktop runtime
+        if: inputs.test_package == ''
         working-directory: codex-rs
         run: |
           $env:RUSTC_WRAPPER = (Get-Command sccache).Source
@@ -143,6 +174,7 @@ jobs:
           & "$dest/codex.exe" features list
           exit $LASTEXITCODE
       - id: upload
+        if: inputs.test_package == ''
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: desktop-runtime
@@ -153,7 +185,7 @@ jobs:
   release:
     needs: [resolve, build]
     if: |
-      !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.ready != 'true' &&
+      !cancelled() && !inputs.test_package && needs.resolve.result == 'success' && needs.resolve.outputs.ready != 'true' &&
       (needs.build.result == 'success' || needs.resolve.outputs.artifact != '')
     runs-on: ubuntu-latest
     concurrency:
