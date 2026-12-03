@@ -36,7 +36,7 @@ SESSION_ID = re.compile(r"Process running with session ID (\d+)")
 TURN_STARTED = {"task_started", "turn_started"}
 TURN_ENDED = {"task_complete", "turn_complete", "turn_aborted"}
 def stamp(value):
-    return datetime.fromisoformat(value).timestamp()
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
 def indexed_offset(path, wanted):
@@ -276,13 +276,14 @@ def union(spans):
 
 
 def overlap(spans, left, right):
-    first = bisect_right(spans, left, key=lambda span: span[1])
+    # Disjoint intervals are sorted by start. Include the preceding interval if it crosses left.
+    first = max(0, bisect_left(spans, (left,)) - 1)
     seconds = 0
     for index in range(first, len(spans)):
         a, b = spans[index]
         if a >= right:
             break
-        seconds += min(b, right) - max(a, left)
+        seconds += max(0, min(b, right) - max(a, left))
     return seconds
 
 
@@ -369,6 +370,7 @@ def metrics(meta, rows, now=None):
     # Prefer native timed records over corresponding model-visible wrappers;
     # the latter may encompass streaming arguments and delivery overhead.
     native = sorted((a, b, name) for a, b, name, _, exact, _ in calls if exact)
+    native_starts = [start for start, _, _ in native]
     passive = {kind: [] for kind in ("user", "timer", "idle", "watch")}
     active_calls = []
     count = 0
@@ -376,8 +378,8 @@ def metrics(meta, rows, now=None):
         if right <= lower or left >= end:
             continue
         if not exact:
-            first = bisect_left(native, left - .25, key=lambda entry: entry[0])
-            last = bisect_right(native, right + .25, key=lambda entry: entry[0])
+            first = bisect_left(native_starts, left - .25)
+            last = bisect_right(native_starts, right + .25)
             if any(b <= right + .25 and
                    (name == label or name in {"exec", "exec_command", "shell_command", "shell"})
                    for _, b, label in native[first:last]):
