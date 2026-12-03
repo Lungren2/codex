@@ -162,7 +162,7 @@ enum Subcommand {
     /// Run a code review non-interactively.
     Review(ReviewCommand),
 
-    /// Manage login.
+    /// Sign in or check your login status.
     Login(LoginCommand),
 
     /// Supply the existing Codex login to Git's credential-helper protocol.
