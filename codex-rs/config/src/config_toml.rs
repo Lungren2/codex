@@ -374,6 +374,10 @@ pub struct ConfigToml {
     /// unloads it. Defaults to 60 (1 minute); zero unloads immediately.
     /// Resolved when each thread is loaded; request config overrides apply per thread.
     pub thread_unload_delay_secs: Option<u64>,
+    /// Minimum active seconds before running a background slowdown retro for an interactive turn.
+    /// Unset or zero disables retros. Use 600 for the ten-minute policy.
+    pub background_retro_min_active_seconds: Option<u64>,
+
     /// Keep foreground commands and code cells awaited after this latency, in milliseconds.
     /// Unset or zero preserves yielding; explicit zero-yield calls retain background control.
     /// Positive values are capped at 60000 milliseconds.

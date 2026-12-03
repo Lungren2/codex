@@ -1203,6 +1203,8 @@ pub struct Config {
 
     /// Idle timeout for unsubscribed app-server threads.
     pub thread_unload_delay: Duration,
+    /// Active-time threshold for an independent post-turn maintenance worker.
+    pub background_retro_min_active_seconds: Option<u64>,
     /// Latency threshold for awaiting foreground tools without another model request.
     pub tool_inference_pause_threshold_ms: Option<u64>,
 
@@ -5008,6 +5010,7 @@ impl Config {
             code_mode,
             background_terminal_max_timeout,
             thread_unload_delay,
+            background_retro_min_active_seconds: cfg.background_retro_min_active_seconds.filter(|s| *s > 0),
             tool_inference_pause_threshold_ms,
             ghost_snapshot,
             multi_agent_v2,

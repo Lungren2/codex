@@ -8120,6 +8120,12 @@
       "default": null,
       "description": "Optional policy instructions for the guardian auto-reviewer."
     },
+    "background_retro_min_active_seconds": {
+      "description": "Minimum active seconds before running a background slowdown retro for an interactive turn. Unset or zero disables retros. Use 600 for the ten-minute policy.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
     "background_terminal_max_timeout": {
       "description": "Maximum poll window for background terminal output (`write_stdin`), in milliseconds. Default: `300000` (5 minutes).",
       "format": "uint64",

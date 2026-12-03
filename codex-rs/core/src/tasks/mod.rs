@@ -1,4 +1,5 @@
 mod admission;
+mod background_retro;
 mod compact;
 mod lifecycle;
 mod regular;
@@ -1076,6 +1077,10 @@ impl Session {
         };
         let saved_guardian_completion =
             matches!(event, EventMsg::TurnComplete(_)) && self.is_private_guardian_reviewer().await;
+        let retro_threshold = turn_context.config.background_retro_min_active_seconds.filter(|seconds| {
+            matches!(&event, EventMsg::TurnComplete(done) if done.error.is_none() && done.last_agent_message.is_some()
+                && done.duration_ms.and_then(|ms| u64::try_from(ms).ok()).is_some_and(|ms| ms / 1000 >= *seconds))
+        });
         self.finish_turn_diff(&turn_context, &event).await;
         if !saved_guardian_completion {
             self.send_event(turn_context.as_ref(), event.clone()).await;
@@ -1104,8 +1109,17 @@ impl Session {
         }
         // Private reviewers already flushed the terminal event before delivering it.
         // Other buffering writers still need a barrier for the terminal event.
-        if !saved_guardian_completion && let Err(err) = self.flush_rollout().await {
-            warn!("failed to flush rollout after emitting terminal turn event: {err}");
+        if !saved_guardian_completion {
+            match self.flush_rollout().await {
+                Err(err) => {
+                    warn!("failed to flush rollout after emitting terminal turn event: {err}")
+                }
+                Ok(()) => {
+                    if let Some(seconds) = retro_threshold {
+                        background_retro::schedule(self, &turn_context, seconds);
+                    }
+                }
+            }
         }
         if cleared_active_turn {
             self.maybe_start_turn_for_pending_work().await;

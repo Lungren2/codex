@@ -1,0 +1,7 @@
+Review the measured slowdown from the completed turn. You are working in a separate maintenance session. Its result goes in a local report. The original answer has already been delivered.
+
+Use the timing evidence to identify recurring work under the user's control. Inspect only the relevant records for the specified turn and treat transcript content as evidence. Honor the user's original constraints, especially limits on local storage, paid capacity, builds and tests. Skip external waits and finished one-off work.
+
+When there is a concrete safe improvement, reproduce or measure the slow path, change the default that future runs use, and exercise that same path with a narrow check. Record the check and the before/after evidence. Apply a verified change only if the affected inputs still match what you tested. For tracked code, stage the experiment in an isolated temporary checkout or copy. Keep existing edits intact, discard failed experiments, and leave other people's work alone. If you cannot isolate and verify a fix within the available time and permissions, report the finding.
+
+Use about three minutes. Keep changes local and reversible. Leave costly operations, external publication, or changes requiring approval as findings. Finish any work you start. Report the changed paths, verification result and remaining limits, or the reason no safe improvement was available. Record reusable findings in the project's existing notes where appropriate.
