@@ -20,6 +20,11 @@ concurrency:
 jobs:
   resolve:
     runs-on: ubuntu-latest
+    # The Releases API hides unpublished drafts from a read-only installation token.
+    # This job only reads GitHub metadata and never checks out or runs fork code.
+    permissions:
+      contents: write
+      actions: read
     outputs:
       sha: ${{ steps.select.outputs.sha }}
       artifact: ${{ steps.select.outputs.artifact }}
@@ -44,7 +49,7 @@ jobs:
           tag="fork-win-$sha"
           asset="codex-windows-x64.zip"
           releases=$(gh api --paginate --slurp "$repo/releases?per_page=100")
-          if jq -e --arg tag "$tag" --arg asset "$asset" 'any(.[][]; .tag_name == $tag and any(.assets[]; .name == $asset and .state == "uploaded"))' <<< "$releases" >/dev/null; then
+          if jq -e --arg tag "$tag" --arg sha "$sha" --arg asset "$asset" 'any(.[][]; .tag_name == $tag and .target_commitish == $sha and any(.assets[]; .name == $asset and .state == "uploaded"))' <<< "$releases" >/dev/null; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
             echo "Release $tag already has the Windows runtime." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -132,6 +137,9 @@ jobs:
       !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.ready != 'true' &&
       (needs.build.result == 'success' || needs.resolve.outputs.artifact != '')
     runs-on: ubuntu-latest
+    concurrency:
+      group: fork-release-${{ needs.resolve.outputs.sha }}
+      cancel-in-progress: false
     permissions:
       contents: write
       actions: read
@@ -145,6 +153,17 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
+          tag="fork-win-$SHA"
+          asset=codex-windows-x64.zip
+          releases=$(gh api --paginate --slurp "$repo/releases?per_page=100")
+          existing=$(jq -c --arg tag "$tag" '[.[][] | select(.tag_name == $tag)][0] // empty' <<< "$releases")
+          if [[ -n "$existing" ]]; then
+            jq -e --arg sha "$SHA" '.target_commitish == $sha' <<< "$existing" >/dev/null
+            if jq -e --arg name "$asset" 'any(.assets[]; .name == $name and .state == "uploaded")' <<< "$existing" >/dev/null; then
+              exit 0
+            fi
+            jq -e '.draft' <<< "$existing" >/dev/null
+          fi
           url="$repo/actions/artifacts/$ARTIFACT"
           digest=$(gh api "$url" --jq .digest)
           gh api "$url/zip" > input.zip
@@ -155,10 +174,8 @@ jobs:
             unzip -p input.zip "$file" > "runtime/$file"
             test -s "runtime/$file"
           done
-          asset=codex-windows-x64.zip
-          (cd runtime && zip -q "../$asset" "${files[@]}")
+          (cd runtime && touch -t 198001010000 "${files[@]}" && zip -Xq "../$asset" "${files[@]}")
           checksum=$(sha256sum "$asset" | cut -d' ' -f1)
-          tag="fork-win-$SHA"
           {
             echo "Windows x64 desktop runtime for commit $SHA."
             echo
@@ -167,5 +184,10 @@ jobs:
             echo "Package run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "ZIP SHA-256: $checksum"
           } > release-notes.md
-          gh release create "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --target "$SHA" --draft --latest=false --title "Fork Windows x64 ${SHA:0:10}" --notes-file release-notes.md
+          if [[ -n "$existing" ]]; then
+            gh release upload "$tag" "$asset" --repo "$GITHUB_REPOSITORY"
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          else
+            gh release create "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --target "$SHA" --draft --latest=false --title "Fork Windows x64 ${SHA:0:10}" --notes-file release-notes.md
+          fi
           echo "Draft $tag · $asset · SHA-256 $checksum" >> "$GITHUB_STEP_SUMMARY"
