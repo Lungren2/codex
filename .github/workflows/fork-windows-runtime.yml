@@ -95,7 +95,25 @@ jobs:
       - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29
         with:
           tool: sccache
-      - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      - name: Cache locked Cargo downloads
+        id: sources
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: |
+            D:/c/registry/cache
+            D:/c/git/db
+          key: fork-runtime-sources-${{ hashFiles('codex-rs/Cargo.lock') }}
+          restore-keys: fork-runtime-sources-
+      - name: Cache Rust compiler outputs
+        id: compiler
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: .ci-sccache
+          key: fork-runtime-rustc-${{ hashFiles('codex-rs/Cargo.lock', 'codex-rs/rust-toolchain.toml') }}-${{ needs.resolve.outputs.sha }}
+          restore-keys: fork-runtime-rustc-${{ hashFiles('codex-rs/Cargo.lock', 'codex-rs/rust-toolchain.toml') }}-
+      - name: Seed empty caches from a previous combined archive
+        if: steps.sources.outputs.cache-hit == '' && steps.compiler.outputs.cache-hit == ''
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
         with:
           path: |
             .ci-sccache
@@ -114,6 +132,7 @@ jobs:
           $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/cargo-target"
           cargo build --locked --profile dev-small -p codex-cli -p codex-code-mode-host -p codex-windows-sandbox --bin codex --bin codex-code-mode-host --bin codex-command-runner --bin codex-windows-sandbox-setup
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          sccache --show-stats
           $dest = New-Item -ItemType Directory "$env:RUNNER_TEMP/runtime"
           foreach ($bin in 'codex', 'codex-code-mode-host', 'codex-command-runner', 'codex-windows-sandbox-setup') {
             Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/dev-small/$bin.exe" -Destination $dest
@@ -169,12 +188,23 @@ jobs:
           gh api "$url/zip" > input.zip
           echo "${digest#sha256:}  input.zip" | sha256sum -c
           files=(codex.exe codex-code-mode-host.exe codex-command-runner.exe codex-windows-sandbox-setup.exe)
-          mkdir runtime
-          for file in "${files[@]}"; do
-            unzip -p input.zip "$file" > "runtime/$file"
-            test -s "runtime/$file"
-          done
-          (cd runtime && touch -t 198001010000 "${files[@]}" && zip -Xq "../$asset" "${files[@]}")
+          if [[ -z "$PROVENANCE" ]]; then
+            # The runtime-only build already uploaded the exact release ZIP.
+            python3 - "${files[@]}" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile("input.zip") as bundle:
+              if sorted(bundle.namelist()) != sorted(sys.argv[1:]) or any(f.file_size == 0 for f in bundle.infolist()):
+                  sys.exit("Incomplete Windows runtime archive")
+          PY
+            mv input.zip "$asset"
+          else
+            mkdir runtime
+            for file in "${files[@]}"; do
+              unzip -p input.zip "$file" > "runtime/$file"
+              test -s "runtime/$file"
+            done
+            (cd runtime && touch -t 198001010000 "${files[@]}" && zip -Xq "../$asset" "${files[@]}")
+          fi
           checksum=$(sha256sum "$asset" | cut -d' ' -f1)
           {
             echo "Windows x64 desktop runtime for commit $SHA."
