@@ -155,7 +155,7 @@ jobs:
           if ($env:TEST_TARGET) { $selection += @('--test', $env:TEST_TARGET) }
           just test @selection
           exit $LASTEXITCODE
-      - name: Build and smoke the desktop runtime
+      - name: Build the desktop runtime
         if: inputs.test_package == ''
         working-directory: codex-rs
         run: |
@@ -168,11 +168,6 @@ jobs:
           foreach ($bin in 'codex', 'codex-code-mode-host', 'codex-command-runner', 'codex-windows-sandbox-setup') {
             Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/dev-small/$bin.exe" -Destination $dest
           }
-          $env:CODEX_HOME = "$env:RUNNER_TEMP/smoke-home"
-          & "$dest/codex.exe" --version
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$dest/codex.exe" features list
-          exit $LASTEXITCODE
       - id: upload
         if: inputs.test_package == ''
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
@@ -182,11 +177,28 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  smoke:
+    needs: build
+    if: inputs.test_package == ''
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: desktop-runtime
+          path: ${{ runner.temp }}/runtime
+      - name: Check packaged CLI startup with a fresh home
+        run: |
+          $env:CODEX_HOME = (New-Item -ItemType Directory "$env:RUNNER_TEMP/smoke-home" -Force).FullName
+          & "$env:RUNNER_TEMP/runtime/codex.exe" --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/runtime/codex.exe" features list
+          exit $LASTEXITCODE
+
   release:
-    needs: [resolve, build]
+    needs: [resolve, build, smoke]
     if: |
       !cancelled() && !inputs.test_package && needs.resolve.result == 'success' && needs.resolve.outputs.ready != 'true' &&
-      (needs.build.result == 'success' || needs.resolve.outputs.artifact != '')
+      (needs.smoke.result == 'success' || needs.resolve.outputs.artifact != '')
     runs-on: ubuntu-latest
     concurrency:
       group: fork-release-${{ needs.resolve.outputs.sha }}
