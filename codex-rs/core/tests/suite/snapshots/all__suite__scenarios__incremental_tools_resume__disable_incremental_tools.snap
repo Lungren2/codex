@@ -16,14 +16,13 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=e4f3b0604f6fa025):
-        - namespace/functions; hash=6c5f4c3f4b707291
+00:additional_tools/developer (2; hash=b44756f2b8b84f6a):
+        - namespace/functions; hash=d4e82db084513a6a
           - function/exec_command
           - function/write_stdin
-          - function/read_command_output
-          - function/request_user_input
           - custom/apply_patch
           - function/view_image
+          - function/list_agent_models
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -31,6 +30,7 @@ Settings:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
+        - message_user: Ask the user questions.
         - multi_agent_v1: Tools for spawning and managing sub-agents.
         </tools>
 03:message/user:
@@ -46,7 +46,6 @@ Settings:
 07:message/developer:
     The following tools are no longer available. Do not call them:
     - functions.exec_command
-    - functions.read_command_output
     - functions.write_stdin
 08:message/user:
     <ENVIRONMENT_CONTEXT>
@@ -58,12 +57,12 @@ Settings:
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=05ff58a8e7852df0):
-        - namespace/functions; hash=f15c3d4e2ac6bf3a
+00:additional_tools/developer (2; hash=32e3b37fdc02fa1a):
+        - namespace/functions; hash=5adf6f5ac03f5c5a
           - function/update_plan
-          - function/request_user_input
           - custom/apply_patch
           - function/view_image
+          - function/list_agent_models
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -73,6 +72,7 @@ Settings: same as window 1
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
+        - message_user: Ask the user questions.
         - multi_agent_v1: Tools for spawning and managing sub-agents.
         </tools>
 04:message/user:

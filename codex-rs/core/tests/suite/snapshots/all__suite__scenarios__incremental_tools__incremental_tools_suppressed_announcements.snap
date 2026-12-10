@@ -16,16 +16,15 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=9cba01b1421ea75a):
-        - namespace/functions; hash=4440248b0ab38f6c
+00:additional_tools/developer (2; hash=37da8388471b816a):
+        - namespace/functions; hash=d271b8f5fba01520
           - custom/exec
           - function/wait
           - function/exec_command
           - function/write_stdin
-          - function/read_command_output
-          - function/request_user_input
           - custom/apply_patch
           - function/view_image
+          - function/list_agent_models
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -33,6 +32,7 @@ Settings:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
+        - message_user: Ask the user questions.
         - multi_agent_v1: Tools for spawning and managing sub-agents.
         </tools>
 03:message/user:
@@ -47,16 +47,15 @@ Settings:
 Settings: relative to window 1
   model: "updated-tools-model"
 -- request 3 (turn) --
-00:additional_tools/developer (2; hash=9cba01b1421ea75a):
-        - namespace/functions; hash=4440248b0ab38f6c
+00:additional_tools/developer (2; hash=37da8388471b816a):
+        - namespace/functions; hash=d271b8f5fba01520
           - custom/exec
           - function/wait
           - function/exec_command
           - function/write_stdin
-          - function/read_command_output
-          - function/request_user_input
           - custom/apply_patch
           - function/view_image
+          - function/list_agent_models
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -64,6 +63,7 @@ Settings: relative to window 1
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
+        - message_user: Ask the user questions.
         - multi_agent_v1: Tools for spawning and managing sub-agents.
         </tools>
 03:message/user:
@@ -74,8 +74,8 @@ Settings: relative to window 1
     Continue with the same tools.
 06:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-07:additional_tools/developer (1; hash=4213c169f6d7a77b):
-        - namespace/functions; hash=6c9e91d705684b59
+07:additional_tools/developer (1; hash=26cd263a29587cc7):
+        - namespace/functions; hash=771cad2ff250d2f3
           - custom/exec
 08:message/developer:
     <model_instructions>
@@ -94,16 +94,15 @@ Settings: relative to window 1
 ## Window 3 (after request 5: input diverged at item 00)
 Settings: same as window 2
 -- request 6 (turn) --
-00:additional_tools/developer (2; hash=af60a0e4903ae636):
-        - namespace/functions; hash=6e715fb2aa0d21da
+00:additional_tools/developer (2; hash=005141bea89e106e):
+        - namespace/functions; hash=75f2fe8f6b8843de
           - custom/exec
           - function/wait
           - function/exec_command
           - function/write_stdin
-          - function/read_command_output
-          - function/request_user_input
           - custom/apply_patch
           - function/view_image
+          - function/list_agent_models
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
 01:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -117,6 +116,7 @@ Settings: same as window 2
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
+        - message_user: Ask the user questions.
         - multi_agent_v1: Tools for spawning and managing sub-agents.
         </tools>
 06:message/user:

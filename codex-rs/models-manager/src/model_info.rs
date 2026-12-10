@@ -43,13 +43,13 @@ pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig)
 
     if let Some(base_instructions) = &config.base_instructions {
         let model_messages = model.model_messages.get_or_insert_default();
-        model_messages.instructions_template = Some(base_instructions.clone());
+        model_messages.instructions_template = Some(base_instructions.as_str().into());
     } else if let Some(instructions_template) = model
         .model_messages
         .as_mut()
         .and_then(|messages| messages.instructions_template.as_mut())
     {
-        *instructions_template = without_catalog_writing_guidance(instructions_template);
+        *instructions_template = without_catalog_writing_guidance(instructions_template).into();
     }
 
     model
@@ -164,6 +164,7 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
         experimental_supported_tools: Vec::new(),
         input_modalities: default_input_modalities(),
         supports_search_tool: false,
+        deferred_message_user_tools: false,
         supports_experimental_context: false,
         use_responses_lite: false,
         supports_reasoning_effort_updates: false,
@@ -176,12 +177,14 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
         multi_agent_version: None,
         multi_agent_reasoning_effort: None,
         multi_agent_tools_in_code_mode: None,
+        code_mode_all_tools_schema: None,
+        compress_skill_paths: None,
     }
 }
 
 fn local_model_messages() -> ModelMessages {
     ModelMessages {
-        instructions_template: Some(BASE_INSTRUCTIONS.to_string()),
+        instructions_template: Some(BASE_INSTRUCTIONS.into()),
         ..Default::default()
     }
 }
