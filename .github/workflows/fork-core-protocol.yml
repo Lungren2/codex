@@ -1,7 +1,7 @@
 name: Fork core and protocol
 on:
   push:
-    branches: [codex/verify-writing-baseline]
+    branches: [codex/verify-writing-baseline, codex/check-core-tests]
   workflow_dispatch:
     inputs:
       reference_commit:
@@ -48,7 +48,8 @@ jobs:
       - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29
         with:
           tool: nextest@0.9.103,sccache
-      - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      - id: compiler-cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
         with:
           path: |
             .ci-sccache
@@ -64,7 +65,11 @@ jobs:
         run: |
           "RUSTC_WRAPPER=$((Get-Command sccache).Source)" >> $env:GITHUB_ENV
           "CARGO_TARGET_DIR=$env:RUNNER_TEMP/cargo-target" >> $env:GITHUB_ENV
+      - name: Type-check core and its tests without linking
+        if: github.ref_name == 'codex/check-core-tests'
+        run: cargo check --locked --profile dev-small -p codex-core --tests
       - name: Build test helpers
+        if: github.ref_name != 'codex/check-core-tests'
         run: |
           cargo build --locked --profile dev-small -p codex-message-board-mcp --bin codex-message-board-mcp -p codex-config-schema --bin codex-write-config-schema -p codex-cli -p codex-exec -p codex-code-mode-host -p codex-rmcp-client -p codex-windows-sandbox --bin codex --bin codex-exec --bin codex-code-mode-host --bin test_stdio_server --bin test_streamable_http_server --bin codex-windows-managed-deny-probe --bin codex-command-runner --bin codex-windows-sandbox-setup
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -75,6 +80,7 @@ jobs:
           $helpers = New-Item -ItemType Directory "$env:RUNNER_TEMP/test-inputs/helpers"
           Copy-Item "$env:CARGO_TARGET_DIR/dev-small/*.exe" $helpers
       - name: Preserve the tested runtime for the local launcher
+        if: github.ref_name != 'codex/check-core-tests'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: windows-helpers
@@ -82,15 +88,27 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Compile core and protocol tests once
+        if: github.ref_name != 'codex/check-core-tests'
         run: cargo nextest archive --locked --cargo-profile dev-small -p codex-core -p codex-protocol -p codex-features -p codex-models-manager -p codex-rollout-trace --archive-file "$env:RUNNER_TEMP/test-inputs/tests.tar.zst"
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - if: github.ref_name != 'codex/check-core-tests'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: windows-test-inputs
           path: ${{ runner.temp }}/test-inputs/tests.tar.zst
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
+      - name: Save reusable compilation work, including after build failures
+        if: ${{ !cancelled() && steps.compiler-cache.outcome == 'success' && steps.compiler-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: |
+            .ci-sccache
+            D:/c/registry/cache
+            D:/c/git/db
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
   test:
+    if: github.ref_name != 'codex/check-core-tests'
     needs: build
     runs-on: windows-2025
     timeout-minutes: 150

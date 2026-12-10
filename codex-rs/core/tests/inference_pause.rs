@@ -103,6 +103,7 @@ async fn code_cell_suspends_inference_until_resolution(resolution: Resolution) -
                 name: "held".to_string(),
                 description: "Wait for the test's release.".to_string(),
                 input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
+                output_schema: None,
                 defer_loading: false,
             })],
             ..StartThreadOptions::new(test.config.clone())

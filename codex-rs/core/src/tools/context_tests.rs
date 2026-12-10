@@ -490,7 +490,7 @@ fn exec_command_alternate_view_applies_to_model_responses_only() {
     };
     let header = "Wall time: 0.0000 seconds\nProcess exited with code 0\nOutput:\n";
     assert_eq!(direct.body.to_text(), Some(format!("{header}{view}")));
-    assert_eq!(output.code_mode_result(&payload)["output"], view);
+    assert_eq!(output.code_mode_result(&payload).into_json()["output"], view);
     assert_eq!(output.log_output(), format!("{header}{original}"));
     assert_eq!(
         output.post_tool_use_response("grouped-search", &payload),

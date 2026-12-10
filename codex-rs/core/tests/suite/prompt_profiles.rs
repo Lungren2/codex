@@ -24,7 +24,7 @@ async fn default_request_omits_catalog_writing_guidance() -> Result<()> {
             model_info
                 .model_messages
                 .get_or_insert_default()
-                .instructions_template = Some(INSTRUCTIONS.to_string());
+                .instructions_template = Some(INSTRUCTIONS.into());
         })
         .build_with_auto_env(&server)
         .await?;
