@@ -1,0 +1,274 @@
+name: Fork Windows runtime
+on:
+  push:
+    branches: [codex/windows-builder]
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full fork commit SHA to build
+        required: true
+        type: string
+      test_package:
+        description: Run just test for this Cargo package instead of packaging a runtime
+        type: string
+      test_target:
+        description: Optional integration test binary in the selected package
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: fork-windows-runtime-${{ inputs.revision || 'verification-head' }}-${{ inputs.test_package }}-${{ inputs.test_target }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    # The Releases API hides unpublished drafts from a read-only installation token.
+    # This job only reads GitHub metadata and never checks out or runs fork code.
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      sha: ${{ steps.select.outputs.sha }}
+      artifact: ${{ steps.select.outputs.artifact }}
+      provenance: ${{ steps.select.outputs.provenance }}
+      ready: ${{ steps.select.outputs.ready }}
+    steps:
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+          TEST_PACKAGE: ${{ inputs.test_package }}
+          TEST_TARGET: ${{ inputs.test_target }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          branch=codex/verify-writing-baseline
+          if [[ -n "$REVISION" ]]; then
+            [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+            sha=$(gh api "$repo/git/commits/$REVISION" --jq .sha)
+          else
+            sha=$(gh api "$repo/git/ref/heads/$branch" --jq .object.sha)
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [[ -n "$TEST_PACKAGE" || -n "$TEST_TARGET" ]]; then
+            [[ "$TEST_PACKAGE" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]
+            [[ -z "$TEST_TARGET" || "$TEST_TARGET" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]
+            exit 0
+          fi
+          tag="fork-win-$sha"
+          asset="codex-windows-x64.zip"
+          releases=$(gh api --paginate --slurp "$repo/releases?per_page=100")
+          if jq -e --arg tag "$tag" --arg sha "$sha" --arg asset "$asset" 'any(.[][]; .tag_name == $tag and .target_commitish == $sha and any(.assets[]; .name == $asset and .state == "uploaded"))' <<< "$releases" >/dev/null; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "Release $tag already has the Windows runtime." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          run=$(gh api -X GET "$repo/actions/workflows/fork-core-protocol.yml/runs" -f branch="$branch" -f event=push -f head_sha="$sha" --jq '.workflow_runs[0].id // empty')
+          if [[ -n "$run" ]]; then
+            artifact=$(gh api "$repo/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name=="windows-helpers" and (.expired|not)) | .id')
+            if [[ -n "$artifact" ]]; then
+              echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+              conclusion=$(gh api "$repo/actions/runs/$run" --jq '.conclusion // .status')
+              echo "provenance=Runtime from https://github.com/$GITHUB_REPOSITORY/actions/runs/$run (full workflow: $conclusion)." >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            state=$(gh api "$repo/actions/runs/$run" --jq .status)
+            if [[ "$state" != completed ]]; then
+              echo "::error::Full verification $run is already building this revision. Retry after it publishes the runtime."
+              exit 1
+            fi
+          fi
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.ready != 'true' && needs.resolve.outputs.artifact == ''
+    runs-on: windows-2025
+    timeout-minutes: 90
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      CARGO_HOME: 'D:\c'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_DEV_SMALL_CODEGEN_UNITS: '256'
+      SCCACHE_DIR: ${{ github.workspace }}/.ci-sccache
+      SCCACHE_CACHE_SIZE: 2G
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582
+      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29
+        with:
+          tool: sccache
+      - name: Cache locked Cargo downloads
+        id: sources
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: |
+            D:/c/registry/cache
+            D:/c/git/db
+          key: fork-runtime-sources-${{ hashFiles('codex-rs/Cargo.lock') }}
+          restore-keys: fork-runtime-sources-
+      - name: Cache Rust compiler outputs
+        id: compiler
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: .ci-sccache
+          key: fork-runtime-rustc-${{ hashFiles('codex-rs/Cargo.lock', 'codex-rs/rust-toolchain.toml') }}-${{ needs.resolve.outputs.sha }}
+          restore-keys: fork-runtime-rustc-${{ hashFiles('codex-rs/Cargo.lock', 'codex-rs/rust-toolchain.toml') }}-
+      - name: Seed empty caches from a previous combined archive
+        if: steps.sources.outputs.cache-hit == '' && steps.compiler.outputs.cache-hit == ''
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: |
+            .ci-sccache
+            D:/c/registry/cache
+            D:/c/git/db
+          key: fork-runtime-${{ hashFiles('codex-rs/Cargo.lock', 'codex-rs/rust-toolchain.toml') }}-${{ needs.resolve.outputs.sha }}
+          restore-keys: |
+            fork-runtime-${{ hashFiles('codex-rs/Cargo.lock', 'codex-rs/rust-toolchain.toml') }}-
+      - uses: ./.github/actions/setup-rusty-v8
+        with:
+          target: x86_64-pc-windows-msvc
+      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29
+        if: inputs.test_package != ''
+        with:
+          tool: nextest@0.9.103,just@1.51.0
+      - name: Run selected package tests
+        if: inputs.test_package != ''
+        working-directory: codex-rs
+        env:
+          TEST_PACKAGE: ${{ inputs.test_package }}
+          TEST_TARGET: ${{ inputs.test_target }}
+        run: |
+          $env:RUSTC_WRAPPER = (Get-Command sccache).Source
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/cargo-target"
+          $selection = @('--locked', '--cargo-profile', 'dev-small', '-p', $env:TEST_PACKAGE)
+          if ($env:TEST_TARGET) { $selection += @('--test', $env:TEST_TARGET) }
+          if ($env:TEST_PACKAGE -eq 'codex-config-schema' -and !$env:TEST_TARGET) {
+            just write-config-schema --locked --profile dev-small
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            git diff --exit-code -- core/config.schema.json
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $selection += '--no-tests=pass'
+          }
+          just test @selection
+          exit $LASTEXITCODE
+      - name: Build the desktop runtime
+        if: inputs.test_package == ''
+        working-directory: codex-rs
+        run: |
+          $env:RUSTC_WRAPPER = (Get-Command sccache).Source
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/cargo-target"
+          cargo build --locked --profile dev-small -p codex-cli -p codex-code-mode-host -p codex-windows-sandbox --bin codex --bin codex-code-mode-host --bin codex-command-runner --bin codex-windows-sandbox-setup
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          sccache --show-stats
+          $dest = New-Item -ItemType Directory "$env:RUNNER_TEMP/runtime"
+          foreach ($bin in 'codex', 'codex-code-mode-host', 'codex-command-runner', 'codex-windows-sandbox-setup') {
+            Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/dev-small/$bin.exe" -Destination $dest
+          }
+      - id: upload
+        if: inputs.test_package == ''
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: desktop-runtime
+          path: ${{ runner.temp }}/runtime/*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  smoke:
+    needs: build
+    if: inputs.test_package == ''
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: desktop-runtime
+          path: ${{ runner.temp }}/runtime
+      - name: Check packaged CLI startup with a fresh home
+        run: |
+          $env:CODEX_HOME = (New-Item -ItemType Directory "$env:RUNNER_TEMP/smoke-home" -Force).FullName
+          & "$env:RUNNER_TEMP/runtime/codex.exe" --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/runtime/codex.exe" features list
+          exit $LASTEXITCODE
+
+  release:
+    needs: [resolve, build, smoke]
+    if: |
+      !cancelled() && !inputs.test_package && needs.resolve.result == 'success' && needs.resolve.outputs.ready != 'true' &&
+      (needs.smoke.result == 'success' || needs.resolve.outputs.artifact != '')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: fork-release-${{ needs.resolve.outputs.sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ needs.resolve.outputs.sha }}
+      ARTIFACT: ${{ needs.resolve.outputs.artifact || needs.build.outputs.artifact }}
+      PROVENANCE: ${{ needs.resolve.outputs.provenance }}
+    steps:
+      - name: Package verified runtime and save draft release
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          tag="fork-win-$SHA"
+          asset=codex-windows-x64.zip
+          releases=$(gh api --paginate --slurp "$repo/releases?per_page=100")
+          existing=$(jq -c --arg tag "$tag" '[.[][] | select(.tag_name == $tag)][0] // empty' <<< "$releases")
+          if [[ -n "$existing" ]]; then
+            jq -e --arg sha "$SHA" '.target_commitish == $sha' <<< "$existing" >/dev/null
+            if jq -e --arg name "$asset" 'any(.assets[]; .name == $name and .state == "uploaded")' <<< "$existing" >/dev/null; then
+              exit 0
+            fi
+            jq -e '.draft' <<< "$existing" >/dev/null
+          fi
+          url="$repo/actions/artifacts/$ARTIFACT"
+          digest=$(gh api "$url" --jq .digest)
+          gh api "$url/zip" > input.zip
+          echo "${digest#sha256:}  input.zip" | sha256sum -c
+          files=(codex.exe codex-code-mode-host.exe codex-command-runner.exe codex-windows-sandbox-setup.exe)
+          if [[ -z "$PROVENANCE" ]]; then
+            # The runtime-only build already uploaded the exact release ZIP.
+            python3 - "${files[@]}" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile("input.zip") as bundle:
+              if sorted(bundle.namelist()) != sorted(sys.argv[1:]) or any(f.file_size == 0 for f in bundle.infolist()):
+                  sys.exit("Incomplete Windows runtime archive")
+          PY
+            mv input.zip "$asset"
+          else
+            mkdir runtime
+            for file in "${files[@]}"; do
+              unzip -p input.zip "$file" > "runtime/$file"
+              test -s "runtime/$file"
+            done
+            (cd runtime && touch -t 198001010000 "${files[@]}" && zip -Xq "../$asset" "${files[@]}")
+          fi
+          checksum=$(sha256sum "$asset" | cut -d' ' -f1)
+          {
+            echo "Windows x64 desktop runtime for commit $SHA."
+            echo
+            echo "${PROVENANCE:-Built and startup-checked on hosted Windows. Full package tests run separately on the verification branch.}"
+            echo
+            echo "Package run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "ZIP SHA-256: $checksum"
+          } > release-notes.md
+          if [[ -n "$existing" ]]; then
+            gh release upload "$tag" "$asset" --repo "$GITHUB_REPOSITORY"
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          else
+            gh release create "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --target "$SHA" --draft --latest=false --title "Fork Windows x64 ${SHA:0:10}" --notes-file release-notes.md
+          fi
+          echo "Draft $tag · $asset · SHA-256 $checksum" >> "$GITHUB_STEP_SUMMARY"
