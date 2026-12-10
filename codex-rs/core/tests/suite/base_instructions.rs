@@ -113,6 +113,42 @@ fn assert_request_base(request: &Request, base: &str) {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switching_between_managed_6_2_models_keeps_the_harness_base() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = MockServer::start().await;
+    let sol = "gpt-6.2-sol";
+    let astra = "gpt-6.2-astra";
+    let models = vec![managed_model(sol, ORIGINAL), managed_model(astra, SWITCHED)];
+    responses::mount_models_once_with_etag(&server, ModelsResponse { models }, "\"v1\"").await;
+    let test = test_codex()
+        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
+        .with_model(sol)
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::IncrementalTools)
+                .expect("enable incremental tools");
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let first = send_turn(&test, &server, "first turn").await?;
+    let base = first
+        .message_input_texts("developer")
+        .into_iter()
+        .find(|text| text.contains("You and the user share a workspace."))
+        .expect("fork harness base");
+    let switched = switch_model(&test, &server, astra).await?;
+    assert_request_base(&first, &base);
+    assert_request_base(&switched, &base);
+    assert!(
+        model_updates(&switched)
+            .iter()
+            .all(|update| !update.contains("replace the previous base instructions"))
+    );
+    Ok(())
+}
+
 #[test_case(true, None; "managed incremental instructions")]
 #[test_case(false, None; "flag disabled")]
 #[test_case(true, Some("user-supplied instructions"); "custom instructions")]

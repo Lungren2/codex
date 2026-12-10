@@ -27,6 +27,35 @@ fn config_with_personality(personality: Option<Personality>) -> ModelsManagerCon
 }
 
 #[test]
+fn harness_baseline_changes_only_managed_templates() {
+    for slug in ["gpt-6.2-sol", "gpt-6.2-astra", "another-model"] {
+        let mut model = model_info_from_slug(slug);
+        let messages = model.model_messages.as_mut().unwrap();
+        messages.instructions_template = Some("catalog base".into());
+        messages.persistent_instructions = Some("persistent guidance".into());
+        let mut expected = model.clone();
+        if slug != "another-model" {
+            expected
+                .model_messages
+                .as_mut()
+                .unwrap()
+                .instructions_template = Some(HARNESS_6_2_INSTRUCTIONS.to_string());
+        }
+        assert_eq!(
+            with_config_overrides(model.clone(), &ModelsManagerConfig::default()),
+            expected
+        );
+        let config = ModelsManagerConfig {
+            model_catalog: Some(codex_protocol::openai_models::ModelsResponse {
+                models: vec![model.clone()],
+            }),
+            ..Default::default()
+        };
+        assert_eq!(with_config_overrides(model.clone(), &config), model);
+    }
+}
+
+#[test]
 fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
     let override_instructions = "override {{ personality }}\n# Personality\nKeep me";
     let persistent_instructions = "Follow up on the active task.";

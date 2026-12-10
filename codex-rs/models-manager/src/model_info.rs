@@ -13,6 +13,7 @@ use codex_utils_output_truncation::approx_bytes_for_tokens;
 use tracing::warn;
 
 pub const BASE_INSTRUCTIONS: &str = include_str!("../prompt.md");
+const HARNESS_6_2_INSTRUCTIONS: &str = include_str!("../harness-6.2.md");
 
 pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig) -> ModelInfo {
     if let Some(context_window) = config.model_context_window {
@@ -41,9 +42,14 @@ pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig)
         };
     }
 
-    if let Some(base_instructions) = &config.base_instructions {
+    let base_override = config.base_instructions.as_deref().or_else(|| {
+        (config.model_catalog.is_none()
+            && matches!(model.slug.as_str(), "gpt-6.2-sol" | "gpt-6.2-astra"))
+        .then_some(HARNESS_6_2_INSTRUCTIONS)
+    });
+    if let Some(base_instructions) = base_override {
         let model_messages = model.model_messages.get_or_insert_default();
-        model_messages.instructions_template = Some(base_instructions.clone());
+        model_messages.instructions_template = Some(base_instructions.to_owned());
     } else if let Some(instructions_template) = model
         .model_messages
         .as_mut()
