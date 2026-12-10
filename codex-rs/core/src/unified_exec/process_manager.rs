@@ -1026,7 +1026,7 @@ impl UnifiedExecProcessManager {
             && response.process_id.is_none()
             && response.raw_output.omitted_bytes == 0
             && let Some(exit_code) = response.exit_code
-            && output_handles.output_closed.load(Ordering::Acquire)
+            && output_handles.output_closed.is_cancelled()
             && output_handles
                 .output_buffer
                 .lock()
