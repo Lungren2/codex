@@ -1,8 +1,7 @@
 # Local fork boundary
 
-- This checkout is the source authority for custom Codex product, protocol, app-server, harness, and companion changes.
+- This checkout is the source authority for custom Codex product, protocol, app-server, and harness changes.
 - `D:\dev\codex-dev` is the machine-local integration hub and isolated build/home wrapper; it is not another source checkout.
-- `codex-review/` owns companion-only review behavior. Keep companion implementation out of `codex-core`; reusable protocol needs belong in the existing Codex crates.
 - Use `D:\dev\codex-dev\ecosystem.json` instead of duplicating machine paths.
 - Preserve the isolation between `C:\Users\EthanO\.codex` and `C:\Users\EthanO\.codex-dev`.
 
