@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "instructions": [
+    {
+      "id": "modal.initial-focus",
+      "source": ["design-accessible-interfaces/references/focus-and-keyboard.md", "On open, focus the first focusable element"],
+      "at": {"kind": "jsx", "name": ["DialogContent", "AppDialogContent", "DialogPopup"]},
+      "within": {"kind": "jsx", "name": ["Dialog", "Dialog.Root"]},
+      "related": ["modal.restore-focus"]
+    },
+    {
+      "id": "modal.restore-focus",
+      "source": ["design-accessible-interfaces/references/focus-and-keyboard.md", "On close, return focus to the trigger."],
+      "at": {"kind": "jsx", "name": ["DialogTrigger", "Dialog.Trigger"]},
+      "within": {"kind": "jsx", "name": ["Dialog", "Dialog.Root"]},
+      "related": ["modal.initial-focus"]
+    },
+    {
+      "id": "retry.safe-to-repeat",
+      "source": ["design-operational-boundaries/SKILL.md", "Do not retry unless the operation is safe to repeat"],
+      "at": {"kind": "call", "name": ["withIndex"], "arg0Contains": "idempoten"},
+      "within": {"kind": "call", "name": ["mutation", "internalMutation"]}
+    },
+    {
+      "id": "boundary.parse-once",
+      "source": ["design-typescript-invariants/SKILL.md", "Check network input, URL parameters"],
+      "at": {"kind": "call", "name": ["response.json", "res.json"]}
+    },
+    {
+      "id": "boundary.cast-after-parse",
+      "source": ["design-typescript-invariants/references/boundaries-and-failures.md", "An assertion transfers proof responsibility"],
+      "at": {"kind": "call", "name": ["JSON.parse", "response.json", "res.json"]},
+      "within": {"kind": "assertion"},
+      "specializes": "boundary.parse-once"
+    },
+    {
+      "id": "failure.catch-purpose",
+      "source": ["design-operational-boundaries/SKILL.md", "A catch block must recover, clean up"],
+      "at": {"kind": "catch"}
+    },
+    {
+      "id": "failure.report-once",
+      "source": ["design-operational-boundaries/SKILL.md", "Report one failure once."],
+      "at": {"kind": "catch"},
+      "contains": [{"kind": "call", "name": ["console.error", "logger.error", "log.error"]}, {"kind": "throw"}],
+      "specializes": "failure.catch-purpose"
+    }
+  ]
+}
