@@ -3242,7 +3242,7 @@ async fn resumed_history_injects_initial_context_on_first_context_update_only() 
 
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
     session
-        .record_context_updates_and_set_reference_context_item(&step_context)
+        .record_step_context(&step_context, /*with_input*/ false)
         .await
         .expect("world state should build");
     let initial_context = build_initial_context(&session, &turn_context).await;
@@ -3256,7 +3256,7 @@ async fn resumed_history_injects_initial_context_on_first_context_update_only() 
     );
 
     session
-        .record_context_updates_and_set_reference_context_item(&step_context)
+        .record_step_context(&step_context, /*with_input*/ false)
         .await
         .expect("world state should build");
     let history_after_second_seed = session.clone_history().await;
@@ -10707,14 +10707,14 @@ async fn record_context_update_items(
 ) -> Vec<ResponseItem> {
     let previous_step = StepContext::for_test(previous_context);
     session
-        .record_context_updates_and_set_reference_context_item(&previous_step)
+        .record_step_context(&previous_step, /*with_input*/ false)
         .await
         .expect("world state should build");
     let previous_len = session.clone_history().await.raw_items().len();
 
     let current_step = StepContext::for_test(Arc::new(current_context));
     session
-        .record_context_updates_and_set_reference_context_item(&current_step)
+        .record_step_context(&current_step, /*with_input*/ false)
         .await
         .expect("world state should build");
     let history = session.clone_history().await;
@@ -11034,7 +11034,7 @@ async fn record_context_updates_includes_turn_context_fragments_on_steady_state_
 
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
     session
-        .record_context_updates_and_set_reference_context_item(&step_context)
+        .record_step_context(&step_context, /*with_input*/ false)
         .await
         .expect("world state should build");
 
@@ -11293,7 +11293,7 @@ async fn record_context_updates_and_set_reference_context_item_injects_full_cont
     let turn_context = Arc::new(turn_context);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
     session
-        .record_context_updates_and_set_reference_context_item(&step_context)
+        .record_step_context(&step_context, /*with_input*/ false)
         .await
         .expect("world state should build");
     let history = session.clone_history().await;
@@ -11336,7 +11336,7 @@ async fn record_context_updates_and_set_reference_context_item_reinjects_full_co
         )
         .await;
     session
-        .record_context_updates_and_set_reference_context_item(&step_context)
+        .record_step_context(&step_context, /*with_input*/ false)
         .await
         .expect("world state should build");
     {
@@ -11351,7 +11351,7 @@ async fn record_context_updates_and_set_reference_context_item_reinjects_full_co
         .await;
 
     session
-        .record_context_updates_and_set_reference_context_item(&step_context)
+        .record_step_context(&step_context, /*with_input*/ false)
         .await
         .expect("world state should build");
 
@@ -11398,7 +11398,7 @@ async fn record_context_updates_and_set_reference_context_item_persists_baseline
     let turn_context = Arc::new(turn_context);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
     session
-        .record_context_updates_and_set_reference_context_item(&step_context)
+        .record_step_context(&step_context, /*with_input*/ false)
         .await
         .expect("world state should build");
 
@@ -11457,7 +11457,7 @@ async fn record_context_updates_and_set_reference_context_item_persists_permissi
     let turn_context = Arc::new(turn_context);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
     session
-        .record_context_updates_and_set_reference_context_item(&step_context)
+        .record_step_context(&step_context, /*with_input*/ false)
         .await
         .expect("world state should build");
     session
@@ -11687,7 +11687,7 @@ async fn record_context_updates_and_set_reference_context_item_persists_full_rei
     let turn_context = Arc::new(turn_context);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
     session
-        .record_context_updates_and_set_reference_context_item(&step_context)
+        .record_step_context(&step_context, /*with_input*/ false)
         .await
         .expect("world state should build");
     session

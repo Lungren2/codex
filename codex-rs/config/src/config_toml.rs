@@ -371,9 +371,12 @@ pub struct ConfigToml {
     /// Default: `300000` (5 minutes).
     pub background_terminal_max_timeout: Option<u64>,
 
-    /// Seconds a thread must have no subscribers and no activity before app-server
-    /// unloads it. Defaults to 60 (1 minute); zero unloads immediately.
-    /// Resolved when each thread is loaded; request config overrides apply per thread.
+    /// Seconds app-server waits to unload an idle thread after its last subscriber leaves.
+    /// Automatic progress subscriptions alone do not keep a reloadable child loaded
+    /// once its owner leaves. The delay restarts when the last observer leaves.
+    /// Unloading releases the thread's MCP connections. State held only by an MCP
+    /// server can be lost when its last connection closes.
+    /// Defaults to 60 seconds. Zero unloads immediately. Resolved per thread at load time.
     pub thread_unload_delay_secs: Option<u64>,
     /// Minimum active seconds before running a background slowdown retro for an interactive turn.
     /// Unset or zero disables retros. Use 600 for the ten-minute policy.

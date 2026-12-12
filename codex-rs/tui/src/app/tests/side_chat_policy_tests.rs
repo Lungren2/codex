@@ -80,7 +80,7 @@ async fn temporary_side_chat_sends_policy_on_its_first_request() -> Result<()> {
         .sidebar_fork(
             app.local_settings.clone(),
             app.side_fork_config(),
-            /*workspace_roots*/ None,
+            /*parent_permissions*/ None,
             parent,
             /*profile*/ None,
             crate::app_server_session::SideChatStorage::Temporary,
@@ -325,7 +325,7 @@ async fn fork_saved_chat(
         .sidebar_fork(
             app.local_settings.clone(),
             app.config.clone(),
-            /*workspace_roots*/ None,
+            /*parent_permissions*/ None,
             parent,
             /*profile*/ None,
             SideChatStorage::Attached,
@@ -601,7 +601,7 @@ async fn reopening_a_saved_side_chat_restores_search_only_on_cold_resume() -> Re
         ResumeModelSettings::PreserveSideConversation,
     ))
     .await?;
-    app.primary_thread_id = Some(parent);
+    app.bind_task_root(parent);
     app.threads.side_threads.insert(
         child,
         SideThreadState {

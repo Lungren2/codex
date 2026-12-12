@@ -719,10 +719,7 @@ requires_openai_auth = false
             assert!(turn["approvalsReviewer"].is_null());
             assert!(turn["runtimeWorkspaceRoots"].is_null());
             assert!(turn["cwd"].is_null());
-            assert_eq!(
-                turn["approvalPolicy"],
-                serde_json::json!(expected_turn_policy)
-            );
+            assert!(turn["approvalPolicy"].is_null());
         }
         server.shutdown().await?;
         proxy.await??;
@@ -996,12 +993,12 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         let (mut app, _, _) = make_test_app_with_channels().await;
         app.configure_test_session_quiet(started.session);
         if !remote {
-            let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80)
+            let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 120)
                 .replace(&destination.path().display().to_string(), "<PROJECT>");
             insta::assert_snapshot!(rendered, @"
             › Ask Codex to do anything
 
-              GPT-6.2-Sol high · <PROJECT>
+              GPT-6.3-Astra high · <PROJECT>
               ? for shortcuts
             ");
         }
@@ -1132,8 +1129,20 @@ async fn startup_with_server_defaults() -> Result<()> {
         },
     )
     .await?;
-    let bootstrap = server.bootstrap(&config).await?;
+    let mut bootstrap = server.bootstrap(&config).await?;
+    let mut model = crate::test_support::TEST_MODEL_PRESETS[0].clone();
+    model.show_in_picker = true;
+    model
+        .supported_reasoning_efforts
+        .push(codex_protocol::openai_models::ReasoningEffortPreset {
+            effort: codex_protocol::openai_models::ReasoningEffort::Persistent,
+            description: "Continue working".into(),
+        });
+    bootstrap.available_models = vec![model];
+    bootstrap.catalog_provider = Some(config.model_provider_id.clone());
     run_until_thread_start(server, config, bootstrap, &requests).await?;
+    let start = &recorded_params(&requests, "thread/start")[0];
+    assert_eq!(start["config"]["features.goals"], serde_json::json!(false));
     {
         let recorded = requests.lock().expect("request recorder lock");
         let read = recorded

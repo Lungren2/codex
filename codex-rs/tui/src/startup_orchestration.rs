@@ -962,8 +962,9 @@ pub(super) async fn run_main_inner(
 
     set_default_client_residency_requirement(config.enforce_residency.value());
 
-    // The initial approval preset is validated against the selected thread's config.
-    if cli.initial_approval_preset.is_none()
+    // Resume verifies the actual roots returned by the server, including read-only ones.
+    if !(cli.resume_picker || cli.resume_last || cli.resume_session_id.is_some())
+        && cli.initial_approval_preset.is_none()
         && let Some(warning) = add_dir_warning_message(
             &cli.add_dir,
             &config.permissions.effective_permission_profile(),
@@ -1027,7 +1028,7 @@ pub(super) async fn run_main_inner(
         let (non_blocking, guard) = non_blocking(log_file);
         let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
             EnvFilter::new(
-                "codex_core=info,codex_tui=info,codex_rmcp_client=info,codex_realtime_webrtc=warn",
+                "codex_core=info,codex_plugin_materialization=info,codex_tui=info,codex_rmcp_client=info,codex_realtime_webrtc=warn",
             )
         });
         let file_layer = tracing_subscriber::fmt::layer()

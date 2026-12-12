@@ -179,7 +179,7 @@ use ratatui::layout::Rect;
 static OVERVIEW_TIMESTAMP: std::sync::LazyLock<i64> =
     std::sync::LazyLock::new(|| chrono::Utc::now().timestamp() - 120);
 
-fn overview_session_stub(
+pub(in crate::app) fn overview_session_stub(
     owner: BackendId,
     mode: ThreadParamsMode,
 ) -> (
@@ -796,7 +796,7 @@ async fn overview_right_opens_current_or_highlighted_task() {
     app.app_event_tx = AppEventSender::new(tx);
     let current = ThreadId::new();
     let other = ThreadId::new();
-    app.primary_thread_id = Some(current);
+    app.bind_task_root(current);
     let threads = vec![
         overview_thread(
             current,
@@ -1264,7 +1264,7 @@ async fn shared_overview_seeds_once_and_retains_locally_resumed_history() -> Res
 
     let created = app_server.start_thread(&config).await?.session.thread_id;
     // Closing the view must not cancel a metadata refresh or forget unloaded entries.
-    app.primary_thread_id = Some(ids[0]);
+    app.bind_task_root(ids[0]);
     app.open_agents_overview(&app_server);
     let visible: HashSet<_> = app
         .agents_overview
@@ -1329,7 +1329,7 @@ async fn shared_overview_seeds_once_and_retains_locally_resumed_history() -> Res
     .map_err(std::io::Error::other)?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     Box::pin(app.select_agents_overview_thread(&mut tui, &mut app_server, ids[2])).await?;
-    assert_eq!(app.primary_thread_id, Some(ids[2]));
+    assert_eq!(app.root_thread_id(), Some(ids[2]));
     app_server.shutdown().await?;
 
     // A fresh TUI/server has no in-memory additions; read-only resumes did not promote history.
@@ -1497,7 +1497,7 @@ async fn check_hidden_thread_does_not_refresh_shared_overview(source: &str) {
     app.agents_overview.active_refresh = Some((request_id, app_server.backend_id()));
 
     let parent_thread_id = ThreadId::new();
-    app.primary_thread_id = Some(parent_thread_id);
+    app.bind_task_root(parent_thread_id);
     app.bind_thread_view(Some(parent_thread_id));
     app.ensure_thread_channel(parent_thread_id);
     app.threads
@@ -2210,7 +2210,7 @@ async fn shared_overview_shows_only_root_sessions() {
     let unloaded_root = ThreadId::from_string("00000000-0000-0000-0000-000000000102").unwrap();
     let [child, second_root, side_thread] = std::array::from_fn(|_| ThreadId::new());
     attach_thread(&mut app, first_root);
-    app.primary_thread_id = Some(first_root);
+    app.bind_task_root(first_root);
 
     let mut threads = vec![
         overview_thread(
@@ -2487,7 +2487,7 @@ async fn failed_root_switch_keeps_background_requests_on_the_active_session() ->
     let mut app = make_test_app().await;
     let mut app_server =
         crate::start_embedded_app_server_for_picker(app.chat_widget.config_ref()).await?;
-    app.primary_thread_id = Some(ThreadId::new());
+    app.bind_task_root(ThreadId::new());
     app.ensure_thread_channel(ThreadId::new())
         .store
         .lock()
@@ -2864,7 +2864,7 @@ async fn root_switch_preserves_idle_root_with_running_subagent() -> Result<()> {
     app.upsert_agent_picker_thread(
         child_id, /*agent_nickname*/ None, /*agent_role*/ None, /*is_closed*/ false,
     );
-    app.threads.agent_navigation.mark_running(child_id);
+    app.agents_mut().mark_running(child_id);
     app.bind_thread_view(Some(child_id));
     let mut tui = crate::tui::test_support::make_test_tui()?;
 
@@ -2909,7 +2909,7 @@ async fn root_switch_preserves_idle_root_with_running_subagent() -> Result<()> {
 }
 
 #[tokio::test]
-async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() -> Result<()> {
+async fn overview_resumes_without_reapplying_launch_permissions() -> Result<()> {
     let mut app = Box::pin(make_test_app()).await;
     trust_fixture_folders(&mut app);
     std::fs::write(
@@ -2925,7 +2925,7 @@ async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() 
         .approval_policy
         .set(codex_protocol::protocol::AskForApproval::Never)?;
     let mut thread_ids = Vec::new();
-    for day in 1..=5 {
+    for day in 1..=2 {
         thread_ids.push(ThreadId::from_string(
             &app_test_support::create_fake_rollout(
                 &server_config.codex_home,
@@ -2948,64 +2948,22 @@ async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() 
     ))
     .await?
     .session;
-    app.runtime_approvals_reviewer_override = Some(ApprovalsReviewer::AutoReview);
-    app.harness_overrides.sandbox_mode = Some(codex_protocol::config_types::SandboxMode::ReadOnly);
-    app.harness_overrides.approval_policy =
-        Some(codex_protocol::protocol::AskForApproval::UnlessTrusted);
-    app.config
-        .permissions
-        .set_permission_profile(PermissionProfile::read_only())?;
-    app.runtime_permission_profile_override =
-        Some(RuntimePermissionProfileOverride::from_config(&app.config));
-    app.runtime_approval_policy_override = Some(RuntimeApprovalPolicyOverride::Explicit(
-        AskForApproval::UnlessTrusted,
-    ));
     let mut tui = crate::tui::test_support::make_test_tui()?;
-    for (thread_id, expected_permissions, expected_approval) in [
-        (
-            loaded.thread_id,
-            loaded.permission_profile,
-            loaded.approval_policy,
-        ),
-        (
-            thread_ids[1],
-            PermissionProfile::read_only(),
-            codex_app_server_protocol::AskForApproval::UnlessTrusted,
-        ),
-        (
-            thread_ids[2],
-            PermissionProfile::read_only(),
-            codex_app_server_protocol::AskForApproval::UnlessTrusted,
-        ),
-        (
-            thread_ids[3],
-            PermissionProfile::read_only(),
-            codex_app_server_protocol::AskForApproval::UnlessTrusted,
-        ),
-    ] {
-        if thread_id == thread_ids[2] {
-            // A session-only /permissions choice must survive subsequent cold resumes.
-            std::fs::write(
-                app.config.codex_home.join("config.toml"),
-                "approvals_reviewer = \"auto_review\"\n[tui]\nresume_cwd = \"session\"\n",
-            )?;
-            app.harness_overrides.sandbox_mode =
-                Some(codex_protocol::config_types::SandboxMode::WorkspaceWrite);
-            app.harness_overrides.approval_policy =
-                Some(codex_protocol::protocol::AskForApproval::Never);
-            app.runtime_approvals_reviewer_override = Some(app.config.approvals_reviewer);
-            app.runtime_permission_profile_override =
-                Some(RuntimePermissionProfileOverride::from_config(&app.config));
-            app.runtime_approval_policy_override = Some(RuntimeApprovalPolicyOverride::Explicit(
-                AskForApproval::UnlessTrusted,
-            ));
-        }
+    for thread_id in thread_ids {
+        app.runtime_approvals_reviewer_override = Some(ApprovalsReviewer::AutoReview);
+        app.harness_overrides.sandbox_mode =
+            Some(codex_protocol::config_types::SandboxMode::ReadOnly);
+        app.harness_overrides.approval_policy =
+            Some(codex_protocol::protocol::AskForApproval::UnlessTrusted);
+        app.config
+            .permissions
+            .set_permission_profile(PermissionProfile::read_only())?;
+        app.runtime_permission_profile_override =
+            Some(RuntimePermissionProfileOverride::from_config(&app.config));
+        app.runtime_approval_policy_override = Some(RuntimeApprovalPolicyOverride::Explicit(
+            AskForApproval::UnlessTrusted,
+        ));
         Box::pin(app.select_agents_overview_thread(&mut tui, &mut app_server, thread_id)).await?;
-        assert_eq!(
-            app.runtime_approvals_reviewer_override,
-            (thread_id == thread_ids[2] || thread_id == thread_ids[3])
-                .then_some(ApprovalsReviewer::User)
-        );
         let observed = Box::pin(app_server.resume_thread(
             &app.local_settings,
             app.config.clone(),
@@ -3016,96 +2974,28 @@ async fn overview_selection_applies_user_permissions_only_to_unloaded_threads() 
         .session;
         assert_eq!(
             (
-                app.primary_thread_id,
+                app.root_thread_id(),
                 observed.permission_profile,
                 observed.approval_policy,
-                observed.approvals_reviewer,
+                observed.approvals_reviewer
             ),
             (
                 Some(thread_id),
-                expected_permissions,
-                expected_approval,
-                ApprovalsReviewer::User
+                loaded.permission_profile.clone(),
+                loaded.approval_policy,
+                loaded.approvals_reviewer
             ),
         );
+        assert_eq!(app.runtime_approvals_reviewer_override, None);
+        assert_eq!(
+            app.chat_widget
+                .config_ref()
+                .permissions
+                .approval_policy
+                .value(),
+            loaded.approval_policy.to_core()
+        );
     }
-    let requirements = app.config.codex_home.join("requirements.toml");
-    std::fs::write(
-        &requirements,
-        "allowed_approvals_reviewers = [\"auto_review\"]\n",
-    )?;
-    app.loader_overrides.system_requirements_path = Some(requirements.to_path_buf());
-    let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
-    app.chat_widget.show_bottom_pane_view(Box::new(view));
-    Box::pin(app.select_agents_overview_thread(&mut tui, &mut app_server, thread_ids[4])).await?;
-    assert_eq!(
-        (
-            app.primary_thread_id,
-            app_server
-                .thread_read(thread_ids[4], /*include_turns*/ false)
-                .await?
-                .status
-        ),
-        (
-            Some(thread_ids[3]),
-            codex_app_server_protocol::ThreadStatus::NotLoaded
-        ),
-    );
-    let mut rendered =
-        crate::chatwidget::tests::helpers::render_bottom_popup(&app.chat_widget, /*width*/ 96);
-    let start = rendered.find("(set by ").expect("requirement source");
-    let end = start + rendered[start..].find(')').expect("source end") + 1;
-    rendered.replace_range(start..end, "(set by <requirements>)");
-    insta::with_settings!({snapshot_path => "../snapshots"}, {
-        insta::assert_snapshot!("agents_overview_reviewer_conflict", rendered);
-    });
-    // The picker must also abort when a session-only choice violates destination policy.
-    std::fs::write(&requirements, "allowed_approval_policies = [\"never\"]\n")?;
-    app.harness_overrides.approval_policy = Some(codex_protocol::protocol::AskForApproval::Never);
-    let backend_id = app_server.backend_id();
-    Box::pin(app.resume_target_session(
-        &mut tui,
-        &mut app_server,
-        SessionTarget {
-            backend_id,
-            path: None,
-            thread_id: thread_ids[4],
-            cwd: None,
-            history_mode: None,
-        },
-    ))
-    .await?;
-    assert_eq!(app.primary_thread_id, Some(thread_ids[3]));
-    assert_eq!(
-        app_server
-            .thread_read(thread_ids[4], /*include_turns*/ false)
-            .await?
-            .status,
-        codex_app_server_protocol::ThreadStatus::NotLoaded,
-    );
-
-    app.loader_overrides.system_requirements_path = None;
-    app.runtime_permission_profile_override = None;
-    Box::pin(app.handle_event(
-        &mut tui,
-        &mut app_server,
-        AppEvent::UpdateApprovalsReviewer(ApprovalsReviewer::AutoReview),
-    ))
-    .await?;
-    app.select_agents_overview_thread(&mut tui, &mut app_server, thread_ids[4])
-        .await?;
-    let resumed = app_server
-        .resume_thread(
-            &app.local_settings,
-            app.config.clone(),
-            thread_ids[4],
-            crate::app_server_session::ResumeModelSettings::PreserveExistingThread,
-        )
-        .await?;
-    assert_eq!(
-        resumed.session.approvals_reviewer,
-        ApprovalsReviewer::AutoReview
-    );
     app_server.shutdown().await?;
     Ok(())
 }
@@ -3293,7 +3183,7 @@ async fn cancelling_resume_picker_preserves_command_center_state() -> Result<()>
         app.config.disable_paste_burst = true;
         let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
         app.app_event_tx = crate::app_event_sender::AppEventSender::new(event_tx);
-        app.primary_thread_id = primary_thread_id;
+        app.task_root = primary_thread_id.map(|id| app.selected_backend_id().thread(id));
         let threads = ["First task", "Second task"].map(|name| {
             overview_thread(
                 ThreadId::new(),
@@ -3413,7 +3303,7 @@ async fn resuming_active_session_closes_command_center() -> Result<()> {
     let mut app = make_test_app().await;
     let thread_id = ThreadId::new();
     app.bind_thread_view(Some(thread_id));
-    app.primary_thread_id = Some(thread_id);
+    app.bind_task_root(thread_id);
     let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
     app.chat_widget.show_bottom_pane_view(Box::new(view));
     let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -4373,7 +4263,7 @@ async fn command_center_action_failures_remain_visible() -> Result<()> {
         );
     }
     // The retained primary task can also fail in the nested agent-attachment path.
-    app.primary_thread_id = Some(thread_id);
+    app.bind_task_root(thread_id);
     Box::pin(app.handle_event(
         &mut tui,
         &mut server,

@@ -139,10 +139,10 @@ use crate::context::BaseInstructionsFragment;
 use crate::context::ContextualUserFragment;
 use crate::cyber_access_program;
 use crate::feedback_tags;
+use crate::responses_metadata::CLIENT_SESSION_VIRTUAL_HEADER;
 use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CodexResponsesRequestKind;
 use crate::responses_metadata::subagent_header_value;
-use crate::session::turn_context::PredictionSource;
 use crate::session::turn_context::TurnContext;
 use crate::util::emit_feedback_auth_recovery_tags;
 use codex_feedback::FeedbackRequestTags;
@@ -334,6 +334,16 @@ fn sampling_result_destination(
     .then_some(ResultBodyDestination { owner })
 }
 
+fn allows_tls_websocket_session_attribution(base_url: &str) -> bool {
+    let Ok(mut url) = url::Url::parse(base_url) else {
+        return false;
+    };
+    if url.scheme() == "wss" && url.set_scheme("https").is_err() {
+        return false;
+    }
+    codex_http_client::is_openai_api_url(url.as_str())
+}
+
 #[derive(Clone, Copy)]
 struct RequestRouteTelemetry {
     endpoint: &'static str,
@@ -381,7 +391,6 @@ pub struct ModelClient {
     // Resolved once when the session is created, like other session feature flags.
     api_key_cyber_access_programs: cyber_access_program::ApiKeyCyberAccessPrograms,
     required_cyber_access_programs: Option<Arc<cyber_access_program::RequiredCyberAccessPrograms>>,
-    pub(crate) prediction_source: Option<Arc<PredictionSource>>,
 }
 
 struct BuiltResponsesRequest {
@@ -461,6 +470,7 @@ enum HttpFallback {
 #[derive(Debug, Default)]
 struct WebsocketSession {
     connection: Option<ApiWebSocketConnection>,
+    session_attribution_route_allowed: bool,
     // Outer None means no successful handshake yet. The inner revision is optional for
     // providers without managed auth. Keep it across resets so retries compare to the last socket.
     last_connected_auth_revision: Option<Option<u64>>,
@@ -761,7 +771,6 @@ impl ModelClient {
             api_key_cyber_access_programs:
                 cyber_access_program::ApiKeyCyberAccessPrograms::UnsupportedProvider,
             required_cyber_access_programs: None,
-            prediction_source: None,
         }
     }
 
@@ -831,9 +840,6 @@ impl ModelClient {
             .unwrap_or_default();
         self.api_key_cyber_access_programs = api_key_cyber_access_programs;
         self.required_cyber_access_programs = required_cyber_access_programs;
-        // Consume the startup binding. Only a parent's live source can be invalidated
-        // by a later change to that parent's active model.
-        self.prediction_source = thread_extension_data.remove();
         self
     }
 
@@ -1266,8 +1272,17 @@ impl ModelClient {
         responses_metadata: &CodexResponsesMetadata,
         include_internal: bool,
         use_responses_lite: bool,
+        session_attribution_route_allowed: bool,
     ) -> HashMap<String, String> {
         let mut client_metadata = responses_metadata.client_metadata(include_internal);
+        if matches!(
+            responses_metadata.request_kind,
+            Some(CodexResponsesRequestKind::Turn)
+        ) && session_attribution_route_allowed
+            && let Some(session) = &responses_metadata.client_session
+        {
+            client_metadata.insert(CLIENT_SESSION_VIRTUAL_HEADER.to_string(), session.clone());
+        }
         if use_responses_lite {
             client_metadata.insert(
                 WS_REQUEST_HEADER_RESPONSES_LITE_CLIENT_METADATA_KEY.to_string(),
@@ -2181,6 +2196,7 @@ impl ModelClientSession {
                 return Ok(None);
             }
             headers.extend(responses_headers.clone());
+            let provider_base_url = api_provider.base_url.clone();
             let result = self
                 .client
                 .connect_websocket(
@@ -2210,6 +2226,8 @@ impl ModelClientSession {
                     return Ok(None);
                 }
             };
+            self.websocket_session.session_attribution_route_allowed = new_conn.uses_url_host()
+                && allows_tls_websocket_session_attribution(&provider_base_url);
             self.websocket_session.connection = Some(new_conn);
             self.websocket_session.last_connected_auth_revision = Some(auth_revision);
             self.websocket_session.parent_routing_affinity = parent_routing_affinity;
@@ -2408,17 +2426,6 @@ impl ResponsesHttpExecutor<'_> {
                     recorder.invalidate_wire_inventory_loss(&request.input, &input);
                 }
                 request.input = input;
-            }
-            // Validate each Core dispatch, including after auth recovery. HTTP retries
-            // and redirects are part of the same in-flight request.
-            if let Some(prediction) = &self.client.prediction_source {
-                prediction
-                    .validate(
-                        client_setup.auth_owner.as_ref(),
-                        model_info,
-                        request.access_programs,
-                    )
-                    .await?;
             }
             let client = ApiResponsesClient::new(
                 transport,
@@ -2670,16 +2677,6 @@ impl ModelClientSession {
                 }
             }
 
-            if let Some(prediction) = &self.client.prediction_source {
-                prediction
-                    .validate(
-                        self.websocket_session.auth_owner.as_ref(),
-                        model_info,
-                        request.access_programs,
-                    )
-                    .await?;
-            }
-
             // An upgrade or a reused connection can finish setup after startup was invalidated.
             if warmup && !self.is_websocket_generation_active() {
                 return Ok(WebsocketStreamOutcome::FallbackToHttp);
@@ -2687,10 +2684,13 @@ impl ModelClientSession {
 
             // Pick up Git results published during connection setup without waiting.
             websocket_metadata.refresh_websocket_workspaces();
+            let session_attribution_route_allowed =
+                !warmup && self.websocket_session.session_attribution_route_allowed;
             let mut client_metadata = self.client.build_ws_client_metadata(
                 &websocket_metadata,
                 include_internal,
                 model_info.use_responses_lite,
+                session_attribution_route_allowed,
             );
             if let Some(turn_state) = self.turn_state.get() {
                 client_metadata.insert(X_CODEX_TURN_STATE_HEADER.to_string(), turn_state.clone());
