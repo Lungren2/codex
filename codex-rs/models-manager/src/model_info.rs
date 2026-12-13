@@ -43,14 +43,13 @@ pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig)
         };
     }
 
-    let base_override = config.base_instructions.as_deref().or(match (
-        &config.model_catalog,
-        model.slug.as_str(),
-    ) {
-        (None, "gpt-6.2-sol" | "gpt-6.2-astra") => Some(HARNESS_6_2_INSTRUCTIONS),
-        (None, "gpt-6.3-astra") => Some(HARNESS_6_3_INSTRUCTIONS),
-        _ => None,
-    });
+    let base_override = config.base_instructions.as_deref().or(
+        match (&config.model_catalog, model.slug.as_str()) {
+            (None, "gpt-6.2-sol" | "gpt-6.2-astra") => Some(HARNESS_6_2_INSTRUCTIONS),
+            (None, "gpt-6.3-astra") => Some(HARNESS_6_3_INSTRUCTIONS),
+            _ => None,
+        },
+    );
     if let Some(base_instructions) = base_override {
         let model_messages = model.model_messages.get_or_insert_default();
         model_messages.instructions_template = Some(base_instructions.into());
