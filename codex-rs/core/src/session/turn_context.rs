@@ -1508,6 +1508,22 @@ impl Session {
                 effective_skill_roots,
                 &turn_environments,
             );
+            let skills_input = if model_info.pathless_host_skills.unwrap_or_else(|| {
+                per_turn_config
+                    .features
+                    .enabled(Feature::PathlessHostSkills)
+            }) && per_turn_config
+                .features
+                .enabled(Feature::OmitSkillDescriptions)
+                && !per_turn_config
+                    .features
+                    .enabled(Feature::SkillCatalogDeltas)
+                && !per_turn_config.uses_grouped_skill_catalog(&model_info)
+            {
+                skills_input.with_project_awareness()
+            } else {
+                skills_input
+            };
             let access = fs.map(|environment| {
                 let grants = self
                     .services

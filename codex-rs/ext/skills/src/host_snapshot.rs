@@ -10,11 +10,15 @@ use codex_skills::SkillMetadata;
 #[derive(Debug, Clone)]
 pub struct HostSkillsSnapshot {
     outcome: Arc<SkillLoadOutcome>,
+    pub(crate) project: crate::plugin_index::Project,
 }
 
 impl HostSkillsSnapshot {
     pub fn new(outcome: Arc<SkillLoadOutcome>) -> Self {
-        Self { outcome }
+        Self {
+            outcome,
+            project: Default::default(),
+        }
     }
 
     /// Prefer the snapshot prepared with this step's permissions when the host supplies one.

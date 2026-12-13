@@ -47,6 +47,13 @@ enum EmptyRootsWatch {
     Watching(oneshot::Receiver<()>),
 }
 
+/// Share the boundary already discovered by the repository skill scan. This
+/// filesystem is for marker checks only, never for reading project files.
+pub(crate) struct ProjectMarkers<'a> {
+    pub(crate) fs: &'a dyn EnvironmentAccess,
+    pub(crate) root: Option<AbsolutePathBuf>,
+}
+
 impl EmptyRemoteRootsCache {
     pub(crate) fn clear(&mut self) {
         self.generation = self.generation.wrapping_add(1);
@@ -63,7 +70,7 @@ pub(crate) async fn resolve_skill_roots<'a>(
     host: &'a dyn EnvironmentAccess,
     config_layer_stack: &ConfigLayerStack,
     cwd: &AbsolutePathBuf,
-    project_markers: Option<&dyn EnvironmentAccess>,
+    project_markers: Option<&mut ProjectMarkers<'_>>,
     plugin_skill_roots: Vec<PluginSkillRoot>,
     extra_skill_roots: Vec<AbsolutePathBuf>,
     empty_remote_roots: Option<&Mutex<EmptyRemoteRootsCache>>,
@@ -93,7 +100,7 @@ async fn resolve_skill_roots_with_home_dir<'a>(
     host: &'a dyn EnvironmentAccess,
     config_layer_stack: &ConfigLayerStack,
     cwd: &AbsolutePathBuf,
-    project_markers: Option<&dyn EnvironmentAccess>,
+    project_markers: Option<&mut ProjectMarkers<'_>>,
     home_dir: Option<&AbsolutePathBuf>,
     plugin_skill_roots: Vec<PluginSkillRoot>,
     extra_skill_roots: Vec<AbsolutePathBuf>,
@@ -194,7 +201,7 @@ async fn repo_agents_skill_roots<'a>(
     repository_fs_accessor: Option<&'a dyn EnvironmentAccess>,
     config_layer_stack: &ConfigLayerStack,
     cwd: &AbsolutePathBuf,
-    project_markers: Option<&dyn EnvironmentAccess>,
+    project_markers: Option<&mut ProjectMarkers<'_>>,
     empty_remote_roots: Option<&Mutex<EmptyRemoteRootsCache>>,
 ) -> Vec<HostSkillRoot<'a>> {
     let Some(repository_fs_accessor) = repository_fs_accessor else {
@@ -235,11 +242,16 @@ async fn repo_agents_skill_roots<'a>(
         marker,
         mut complete,
     } = find_project_root(
-        project_markers.unwrap_or(repository_fs_accessor),
+        project_markers
+            .as_ref()
+            .map_or(repository_fs_accessor, |markers| markers.fs),
         config_layer_stack,
         cwd,
     )
     .await;
+    if complete && let Some(markers) = project_markers {
+        markers.root = Some(project_root.clone());
+    }
     let mut candidates = Vec::new();
     for directory in cwd.ancestors() {
         candidates.push(directory.join(AGENTS_DIR_NAME).join(SKILLS_DIR_NAME));

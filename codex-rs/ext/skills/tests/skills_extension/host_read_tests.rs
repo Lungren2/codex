@@ -234,3 +234,64 @@ async fn only_visible_host_names_read_their_own_instructions() -> TestResult {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn compact_plugin_groups_preserve_exact_reads_and_disables() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let base = dunce::canonicalize(directory.path())?;
+    let mut outcome = SkillLoadOutcome::default();
+    let prefix = "app-0123456789abcdef0123456789abcdef";
+    for child in ["clerk", "setup", "auth", "billing", "disabled"] {
+        let path = base.join(child).join("SKILL.md");
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(&path, child)?;
+        let path = PathUri::from_host_native_path(&path)?;
+        if child == "disabled" {
+            outcome.disabled_paths.insert(path.clone());
+        }
+        outcome.skills.push(SkillMetadata {
+            name: format!("{prefix}:{child}"),
+            description: format!("Instructions for {child}"),
+            short_description: None,
+            interface: None,
+            dependencies: None,
+            policy: None,
+            path_to_skills_md: path,
+            scope: SkillScope::User,
+            plugin_id: Some(format!("{prefix}@test")),
+            remote_plugin_id: None,
+        });
+    }
+    let config = TestConfig {
+        omit_descriptions: true,
+        cloud_skill_enabled: false,
+        ..default_config()
+    };
+    let mut harness = MergeHarness::new(provider(vec![]), provider(vec![]), config).await?;
+    harness.roots.clear();
+    harness.snapshots = None;
+    let step = &harness.step_store;
+    step.insert(HostSkillsSnapshot::new(Arc::new(outcome)));
+    step.insert(host_skills_read()?);
+    step.insert(codex_skills_extension::PathlessHostSkills);
+    let body = harness.render().await?;
+    let group = body
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("- {prefix}: {{")))
+        .expect("plugin group");
+    let tools = harness.tools(step).await;
+    let mut children = group
+        .strip_suffix('}')
+        .unwrap()
+        .split(", ")
+        .collect::<Vec<_>>();
+    children.sort_unstable();
+    assert_eq!(children, ["auth", "billing", "clerk", "setup"]);
+    for child in children {
+        let args = json!({"package":format!("{prefix}:{child}")});
+        assert_eq!(call_tool(&tools, "read", args).await?["contents"], child);
+    }
+    let disabled = json!({"package":format!("{prefix}:disabled")});
+    assert!(call_tool(&tools, "read", disabled).await.is_err());
+    Ok(())
+}

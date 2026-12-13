@@ -302,6 +302,31 @@ impl<'a> CatalogRenderingContext<'a> {
                     );
                 }
             }
+        } else if self.step_state.config.omit_descriptions
+            && self.step_state.pathless_host_skills(self.input.step_store)
+            && let Some(host) = rendered.host.as_mut()
+            && let Some(snapshot) = self
+                .step_state
+                .host_reads
+                .as_ref()
+                .and_then(|reads| reads.snapshot.as_deref())
+        {
+            let plugins = catalogs
+                .host
+                .catalog
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.is_model_visible()
+                        && (entry.plugin_id.is_some() || entry.remote_plugin_id.is_some())
+                })
+                .map(|entry| entry.name.as_str())
+                .collect();
+            snapshot
+                .project
+                .compact(&mut host.skill_lines, &plugins, |line| {
+                    crate::render::metadata_line_cost(filesystem_budget, line)
+                });
         }
 
         [

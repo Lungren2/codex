@@ -34,6 +34,7 @@ use codex_skills::install_system_skills;
 use crate::HostSkillsSnapshot;
 use crate::SkillLoadOutcome;
 use crate::host_roots::EmptyRemoteRootsCache;
+use crate::host_roots::ProjectMarkers;
 use crate::host_roots::resolve_skill_roots;
 use crate::loader::HostSkillRoot;
 use crate::loader::HostSkillRootSnapshot;
@@ -52,6 +53,7 @@ struct ConfigSkillsCacheEntry {
 pub struct HostSkillsLoadInput {
     cwd: AbsolutePathBuf,
     implicit_repository_skills: bool,
+    project_awareness: bool,
     effective_skill_roots: Vec<PluginSkillRoot>,
     config_layer_stack: ConfigLayerStack,
     plugin_skill_snapshots: Option<SkillRootSnapshots<PluginSkillRoot>>,
@@ -66,6 +68,7 @@ impl HostSkillsLoadInput {
         Self {
             cwd,
             implicit_repository_skills: true,
+            project_awareness: false,
             effective_skill_roots,
             config_layer_stack,
             plugin_skill_snapshots: None,
@@ -83,6 +86,12 @@ impl HostSkillsLoadInput {
     /// Host implicit command attribution only runs for the local environment.
     pub fn with_environment_id(mut self, environment_id: &str) -> Self {
         self.implicit_repository_skills = environment_id == LOCAL_ENVIRONMENT_ID;
+        self
+    }
+
+    /// Rank plugin skills from the local project's markers without changing availability.
+    pub fn with_project_awareness(mut self) -> Self {
+        self.project_awareness = true;
         self
     }
 
@@ -105,6 +114,7 @@ pub struct HostSkillsService {
     extra_roots: RwLock<Vec<AbsolutePathBuf>>,
     cache_by_cwd: RwLock<HashMap<AbsolutePathBuf, HostSkillsSnapshot>>,
     cache_by_config: RwLock<VecDeque<ConfigSkillsCacheEntry>>,
+    project_cache: crate::project::ManifestCache,
     empty_remote_roots: Mutex<EmptyRemoteRootsCache>,
     // Shared across cwds so root scheduling cannot multiply per-root I/O fanout.
     root_scan_slots: Arc<Semaphore>,
@@ -156,6 +166,7 @@ impl HostSkillsService {
             extra_roots: RwLock::new(Vec::new()),
             cache_by_cwd: RwLock::new(HashMap::new()),
             cache_by_config: RwLock::new(VecDeque::new()),
+            project_cache: Default::default(),
             empty_remote_roots: Mutex::default(),
             root_scan_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_ROOT_SCANS)),
         };
@@ -232,28 +243,47 @@ impl HostSkillsService {
         repository: Option<&dyn EnvironmentAccess>,
         project_markers: Option<&dyn EnvironmentAccess>,
     ) -> HostSkillsSnapshot {
+        let mut markers = project_markers.map(|fs| ProjectMarkers { fs, root: None });
         // User and plugin roots retain host authority independently of the selected executor.
         let host = FileSystemEnvironmentAccessor::unrestricted(&LOCAL_FS);
         let roots = self
             .skill_roots_for_config(
                 input,
                 repository,
-                project_markers,
+                markers.as_mut(),
                 &host,
                 Some(&self.empty_remote_roots),
             )
             .await;
         let skill_config_rules = skill_config_rules_from_stack(&input.config_layer_stack);
         let cache_key = config_skills_cache_key(&roots, &skill_config_rules, input);
-        self.snapshot_for_skill_roots(
+        let project = async {
+            if input.project_awareness
+                && input.implicit_repository_skills
+                && let Some(repository) = repository
+                && let Some(root) = markers.and_then(|markers| markers.root)
+            {
+                return tokio::time::timeout(
+                    std::time::Duration::from_millis(100),
+                    self.project_cache.discover(repository, &root, &input.cwd),
+                )
+                .await
+                .unwrap_or_default();
+            }
+            Default::default()
+        };
+        let skills = self.snapshot_for_skill_roots(
             input,
             roots,
             &skill_config_rules,
             cache_key,
             /*force_reload*/ false,
             /*request_root_snapshots*/ None,
-        )
-        .await
+        );
+        // Different packages in a monorepo can share the same cached skills.
+        let (mut snapshot, project) = futures::join!(skills, project);
+        snapshot.project = project;
+        snapshot
     }
 
     /// Returns filesystem roots whose changes should invalidate discovered host skills.
@@ -270,7 +300,7 @@ impl HostSkillsService {
         self.skill_roots_for_config(
             input,
             Some(&repository),
-            Some(&repository),
+            /*project_markers*/ None,
             &host,
             /*empty_remote_roots*/ None,
         )
@@ -285,7 +315,7 @@ impl HostSkillsService {
         &self,
         input: &HostSkillsLoadInput,
         repository: Option<&'a dyn EnvironmentAccess>,
-        project_markers: Option<&dyn EnvironmentAccess>,
+        project_markers: Option<&mut ProjectMarkers<'_>>,
         host: &'a dyn EnvironmentAccess,
         empty_remote_roots: Option<&Mutex<EmptyRemoteRootsCache>>,
     ) -> Vec<HostSkillRoot<'a>> {
@@ -342,7 +372,7 @@ impl HostSkillsService {
             &host,
             &input.config_layer_stack,
             &input.cwd,
-            repository,
+            /*project_markers*/ None,
             input.effective_skill_roots.clone(),
             self.extra_roots(),
             Some(&self.empty_remote_roots),
@@ -459,6 +489,7 @@ impl HostSkillsService {
     }
 
     pub fn clear_cache(&self) {
+        self.project_cache.clear();
         self.empty_remote_roots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

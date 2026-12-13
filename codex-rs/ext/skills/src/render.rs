@@ -572,7 +572,7 @@ struct RenderedCatalog {
 pub(crate) struct AvailableSkillsRender {
     pub(crate) prompt: SkillPrompt,
     pub(crate) skill_root_lines: Vec<String>,
-    skill_lines: Vec<String>,
+    pub(crate) skill_lines: Vec<String>,
     included_ids: Option<Vec<String>>,
     /// Populated for delta-enabled world state after selecting the final rendering.
     /// Includes all eligible entries, even skills omitted from `skill_lines`.
