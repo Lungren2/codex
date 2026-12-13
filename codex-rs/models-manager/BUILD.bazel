@@ -4,6 +4,7 @@ codex_rust_crate(
     name = "models-manager",
     compile_data = [
         "harness-6.2.md",
+        "harness-6.3.md",
         "models.json",
         "prompt.md",
     ],

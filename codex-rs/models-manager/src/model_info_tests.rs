@@ -28,18 +28,24 @@ fn config_with_personality(personality: Option<Personality>) -> ModelsManagerCon
 
 #[test]
 fn harness_baseline_changes_only_managed_templates() {
-    for slug in ["gpt-6.2-sol", "gpt-6.2-astra", "another-model"] {
+    for (slug, harness) in [
+        ("gpt-6.2-sol", Some(HARNESS_6_2_INSTRUCTIONS)),
+        ("gpt-6.2-astra", Some(HARNESS_6_2_INSTRUCTIONS)),
+        ("gpt-6.3-astra", Some(HARNESS_6_3_INSTRUCTIONS)),
+        ("gpt-6.3-astra-preview", None),
+        ("another-model", None),
+    ] {
         let mut model = model_info_from_slug(slug);
         let messages = model.model_messages.as_mut().unwrap();
         messages.instructions_template = Some("catalog base".into());
         messages.persistent_instructions = Some("persistent guidance".into());
         let mut expected = model.clone();
-        if slug != "another-model" {
+        if let Some(harness) = harness {
             expected
                 .model_messages
                 .as_mut()
                 .unwrap()
-                .instructions_template = Some(HARNESS_6_2_INSTRUCTIONS.into());
+                .instructions_template = Some(harness.into());
         }
         assert_eq!(
             with_config_overrides(model.clone(), &ModelsManagerConfig::default()),
@@ -52,6 +58,16 @@ fn harness_baseline_changes_only_managed_templates() {
             ..Default::default()
         };
         assert_eq!(with_config_overrides(model.clone(), &config), model);
+        let explicit = ModelsManagerConfig {
+            base_instructions: Some("explicit base".into()),
+            ..Default::default()
+        };
+        expected
+            .model_messages
+            .as_mut()
+            .unwrap()
+            .instructions_template = Some("explicit base".into());
+        assert_eq!(with_config_overrides(model, &explicit), expected);
     }
 }
 
