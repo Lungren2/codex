@@ -141,7 +141,21 @@ jobs:
       - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29
         if: inputs.test_package != ''
         with:
-          tool: nextest@0.9.103,just@1.51.0
+          tool: nextest@0.9.103
+      # The Windows image no longer ships unzip, which install-action needs for ZIPs.
+      - name: Install pinned just with PowerShell
+        if: inputs.test_package != ''
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'just.zip'
+          $bin = Join-Path $env:RUNNER_TEMP 'just-bin'
+          Invoke-WebRequest 'https://github.com/casey/just/releases/download/1.51.0/just-1.51.0-x86_64-pc-windows-msvc.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '09d1138b6845e73f04bff5e26be3f57663bddca25e36fe6241d28a5aa310b64e') {
+            throw 'Unexpected just archive checksum'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $bin
+          & (Join-Path $bin 'just.exe') --version
+          $bin >> $env:GITHUB_PATH
       - name: Run selected package tests
         if: inputs.test_package != ''
         working-directory: codex-rs
