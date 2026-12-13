@@ -11,6 +11,7 @@ use codex_exec_server::ReadFileOptions;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 
+use crate::host_roots::probe_metadata;
 use crate::plugin_index::Project;
 
 const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
@@ -49,11 +50,7 @@ impl ManifestCache {
     ) -> Project {
         let mut paths = Vec::new();
         for dir in cwd.ancestors().take(6) {
-            paths.extend(
-                MARKERS
-                    .iter()
-                    .map(|(file, _)| PathUri::from_abs_path(&dir.join(file))),
-            );
+            paths.extend(MARKERS.iter().map(|(file, _)| dir.join(file)));
             if dir == *root {
                 break;
             }
@@ -62,9 +59,7 @@ impl ManifestCache {
         let options = GetMetadataOptions {
             follow_symlinks: false,
         };
-        let Ok(results) = fs.get_metadata_batch(&paths, options).await else {
-            return project;
-        };
+        let results = probe_metadata(fs, &paths, options).await;
         // Stop at the nearest package, even if its manifest is unreadable. Do not
         // attribute a sibling app's dependencies to the current workspace.
         for (dirs, files) in paths
@@ -82,7 +77,8 @@ impl ManifestCache {
             match &files[0] {
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
                 Ok(meta) if meta.is_file && !meta.is_symlink && meta.size <= MAX_MANIFEST_BYTES => {
-                    project.0.extend(self.manifest(fs, &dirs[0], meta).await.0);
+                    let path = PathUri::from_abs_path(&dirs[0]);
+                    project.0.extend(self.manifest(fs, &path, meta).await.0);
                 }
                 _ => {}
             }

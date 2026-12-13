@@ -260,7 +260,12 @@ async fn repo_agents_skill_roots<'a>(
         }
     }
     candidates.reverse();
-    let results = skill_root_metadata(repository_fs_accessor, &candidates).await;
+    let results = probe_metadata(
+        repository_fs_accessor,
+        &candidates,
+        GetMetadataOptions::default(),
+    )
+    .await;
     let mut roots = Vec::new();
     let mut missing = Vec::new();
     for (agents_skills, result) in candidates.into_iter().zip(results) {
@@ -343,11 +348,11 @@ async fn repo_agents_skill_roots<'a>(
     roots
 }
 
-async fn skill_root_metadata(
+pub(crate) async fn probe_metadata(
     fs: &dyn EnvironmentAccess,
     paths: &[AbsolutePathBuf],
+    options: GetMetadataOptions,
 ) -> Vec<io::Result<FileMetadata>> {
-    let options = GetMetadataOptions::default();
     let mut results = Vec::with_capacity(paths.len());
     // Keep the existing probe concurrency limit inside each helper. If a batch fails,
     // retry the remaining paths individually.
