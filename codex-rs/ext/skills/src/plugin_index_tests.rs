@@ -52,3 +52,33 @@ fn small_catalog_keeps_full_handles_without_spending_more_budget() {
     assert_eq!(lines, ["- expo2:deploy", "- convex:add"]);
     assert_eq!(Project::from_manifest("oops"), Project::default());
 }
+
+#[test]
+fn preview_prioritizes_project_and_repo_without_reprinting_the_index() {
+    let project = Project::from_manifest(r#"{"dependencies":{"expo":"1","@clerk/nextjs":"2"}}"#);
+    let clerk = "app-0123456789abcdef0123456789abcdef:clerk-auth";
+    let plugins = HashSet::from([
+        clerk,
+        "expo2:build",
+        "expo2:deploy",
+        "convex:db",
+        "expo2:hidden",
+    ]);
+    let lines = [
+        "convex:db",
+        "imagegen",
+        "documents: description stays in the index",
+        "spreadsheets",
+        "expo2:build",
+        "expo2:deploy",
+        clerk,
+        "test-mobile",
+        "duplicate@abc",
+        "not a handle",
+    ]
+    .map(|name| format!("- {name}"));
+    assert_eq!(
+        project.preview(&lines, &plugins, &HashSet::from(["test-mobile"])),
+        "Skill topics include: expo2:build, clerk-auth, test-mobile, imagegen, documents. "
+    );
+}

@@ -94,6 +94,7 @@ struct RenderedCatalogContribution {
     budget: SkillMetadataBudget,
     allocation: CatalogBudgetAllocation,
     rendered: Option<AvailableSkillsRender>,
+    preview: String,
 }
 
 struct CatalogRenderingContext<'a> {
@@ -268,6 +269,12 @@ impl<'a> CatalogRenderingContext<'a> {
                 self.render_with_cloud_limit(&catalogs, &executor, allocation.cloud_limit);
         }
 
+        let on_demand = self
+            .input
+            .step_store
+            .get::<crate::OnDemandHostIndex>()
+            .is_some();
+        let mut preview = String::new();
         if self.step_state.config.catalog_deltas_enabled {
             let cloud = PreparedSkillCatalog::with_alias_plan(
                 &catalogs.cloud.catalog,
@@ -302,7 +309,7 @@ impl<'a> CatalogRenderingContext<'a> {
                     );
                 }
             }
-        } else if self.step_state.config.omit_descriptions
+        } else if (self.step_state.config.omit_descriptions || on_demand)
             && self.step_state.pathless_host_skills(self.input.step_store)
             && let Some(host) = rendered.host.as_mut()
             && let Some(snapshot) = self
@@ -322,11 +329,26 @@ impl<'a> CatalogRenderingContext<'a> {
                 })
                 .map(|entry| entry.name.as_str())
                 .collect();
-            snapshot
-                .project
-                .compact(&mut host.skill_lines, &plugins, |line| {
-                    crate::render::metadata_line_cost(filesystem_budget, line)
-                });
+            if on_demand {
+                let repo = catalogs
+                    .host
+                    .catalog
+                    .entries
+                    .iter()
+                    .filter(|entry| {
+                        entry.is_model_visible() && entry.prompt_scope() == Some(SkillScope::Repo)
+                    })
+                    .map(|entry| entry.name.as_str())
+                    .collect();
+                preview = snapshot.project.preview(&host.skill_lines, &plugins, &repo);
+            }
+            if self.step_state.config.omit_descriptions {
+                snapshot
+                    .project
+                    .compact(&mut host.skill_lines, &plugins, |line| {
+                        crate::render::metadata_line_cost(filesystem_budget, line)
+                    });
+            }
         }
 
         [
@@ -343,6 +365,11 @@ impl<'a> CatalogRenderingContext<'a> {
             },
             allocation,
             rendered,
+            preview: if kind == CatalogKind::Host {
+                std::mem::take(&mut preview)
+            } else {
+                String::new()
+            },
         })
     }
 
@@ -452,6 +479,7 @@ impl<'a> CatalogRenderingContext<'a> {
             budget,
             allocation,
             rendered,
+            preview,
         } = catalog;
         let report = rendered
             .as_ref()
@@ -544,7 +572,9 @@ impl<'a> CatalogRenderingContext<'a> {
                 {
                     // Use only the already filtered, budgeted view. Never expose raw host paths.
                     reads.index.get_or_init(|| index.clone());
-                    Some("\nDiscover skills with skills.read({\"package\":\"skill://host-index\"}); read a skill by package name.\n".to_string())
+                    Some(format!(
+                        "\n{preview}Skill index: skills.read({{\"package\":\"skill://host-index\"}}); read a skill by package name.\n"
+                    ))
                 } else {
                     body
                 };

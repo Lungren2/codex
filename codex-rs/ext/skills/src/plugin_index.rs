@@ -6,6 +6,12 @@ use std::collections::HashSet;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Project(pub(crate) BTreeSet<&'static str>);
 
+fn simple(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+}
+
 impl Project {
     pub(crate) fn from_manifest(text: &str) -> Self {
         let Ok(package) = serde_json::from_str::<serde_json::Value>(text) else {
@@ -51,6 +57,61 @@ impl Project {
                 .any(|child| self.0.contains(child.split('-').next().unwrap_or_default()))
     }
 
+    /// Sample the admitted names before compacting them into plugin groups.
+    /// These are topics, not read handles: opaque plugin IDs stay in the index.
+    pub(crate) fn preview(
+        &self,
+        lines: &[String],
+        plugins: &HashSet<&str>,
+        repo: &HashSet<&str>,
+    ) -> String {
+        let mut choices = Vec::new();
+        for line in lines {
+            let Some(name) = line.strip_prefix("- ") else {
+                continue;
+            };
+            let name = name.split_once(": ").map_or(name, |(handle, _)| handle);
+            let (family, topic, rank) = if plugins.contains(name)
+                && let Some((prefix, child)) = name.split_once(':')
+                && simple(prefix)
+                && simple(child)
+            {
+                let relevant = self.matches(prefix, &[child]);
+                let opaque = prefix
+                    .strip_prefix("app-")
+                    .or_else(|| prefix.strip_prefix("dev-"))
+                    .is_some_and(|id| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()));
+                (
+                    prefix,
+                    if opaque { child } else { name },
+                    if relevant { 0 } else { 3 },
+                )
+            } else if simple(name) {
+                (name, name, if repo.contains(name) { 1 } else { 2 })
+            } else {
+                continue;
+            };
+            if topic.len() <= 36 {
+                choices.push((rank, family, topic));
+            }
+        }
+        choices.sort_by_key(|&(rank, _, _)| rank);
+        let mut families = HashSet::new();
+        let mut topics = Vec::new();
+        for (_, family, topic) in choices {
+            if !topics.contains(&topic) && families.insert(family) {
+                topics.push(topic);
+                if topics.len() == 5 {
+                    break;
+                }
+            }
+        }
+        if topics.is_empty() {
+            return String::new();
+        }
+        format!("Skill topics include: {}. ", topics.join(", "))
+    }
+
     /// Only rewrite exact, already budgeted handles. Qualified names, non-plugin skills,
     /// omission markers and aliases must not be interpreted as plugin syntax.
     pub(crate) fn compact(
@@ -59,11 +120,6 @@ impl Project {
         plugins: &HashSet<&str>,
         cost: impl Fn(&str) -> usize,
     ) {
-        let simple = |s: &str| {
-            !s.is_empty()
-                && s.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
-        };
         let mut groups = BTreeMap::<&str, Vec<&str>>::new();
         let mut other = Vec::new();
         for line in lines.iter() {
