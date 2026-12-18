@@ -531,6 +531,23 @@ impl<'a> CatalogRenderingContext<'a> {
             ),
             CatalogKind::Host => {
                 self.input.turn_store.insert(HostSkillsCatalogInWorldState);
+                let body = if include_instructions
+                    && !self.include_usage
+                    && self
+                        .input
+                        .step_store
+                        .get::<crate::OnDemandHostIndex>()
+                        .is_some()
+                    && let Some(reads) = &self.step_state.host_reads
+                    && let Some(index) = body.as_ref()
+                    && report.included_count > 0
+                {
+                    // Use only the already filtered, budgeted view. Never expose raw host paths.
+                    reads.index.get_or_init(|| index.clone());
+                    Some("\nDiscover skills with skills.read({\"package\":\"skill://host-index\"}); read a skill by package name.\n".to_string())
+                } else {
+                    body
+                };
                 host_skills_world_state_section(body, include_instructions, &report, on_render)
             }
         }

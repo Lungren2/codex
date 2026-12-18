@@ -75,6 +75,7 @@ pub(crate) struct HostReads {
     pub(crate) snapshot: Option<Arc<HostSkillsSnapshot>>,
     // The settings tool can make its skill visible after step preparation.
     pub(crate) settings: OnceLock<SkillPackageId>,
+    pub(crate) index: OnceLock<String>,
 }
 
 /// Policy-checked, enabled skill routes for one step. Hidden skills remain explicitly readable.

@@ -265,6 +265,9 @@ pub(crate) fn build_tool_router(
         && router.exposes_tool(&ToolName::namespaced("skills", "read"))
     {
         step_store.insert(codex_skills_extension::PathlessHostSkills);
+        if codex_models_manager::model_info::minimal_astra(model_info) {
+            step_store.insert(codex_skills_extension::OnDemandHostIndex);
+        }
     }
     // The skill calls both tools by their Code Mode names. Check what those
     // names resolve to after exclusions and collisions.

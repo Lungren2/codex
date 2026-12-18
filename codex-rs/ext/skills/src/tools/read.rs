@@ -153,6 +153,35 @@ impl ToolExecutor for ReadTool {
                         .inspect_err(|_| outcome = "invalid_arguments")?;
                 }
 
+                if args.package.as_str() == "skill://host-index"
+                    && args.resource.is_none()
+                    && source.is_none()
+                    && let Some(index) =
+                        step.host_reads.as_ref().and_then(|reads| reads.index.get())
+                {
+                    let start =
+                        parse_pagination_cursor(args.cursor.as_deref(), index, "skills.read")?;
+                    if start > index.len() || !index.is_char_boundary(start) {
+                        return Err(FunctionCallError::RespondToModel(
+                            "Invalid skill index cursor".to_string(),
+                        ));
+                    }
+                    let metadata = ReadMetadata {
+                        file: LegacyReadMetadata { skill_root: None },
+                        locations: None,
+                    };
+                    let response = page_response(
+                        args.package.as_str(),
+                        index,
+                        &metadata,
+                        start,
+                        response_byte_budget,
+                        |offset| pagination_cursor(index, offset),
+                    )?;
+                    outcome = "success";
+                    return skill_json_output(&response, SkillSourceKind::Host);
+                }
+
                 let matches = self
                     .context
                     .matching_packages(&args.package, step.host_reads.as_ref(), source.as_ref())

@@ -27,6 +27,46 @@ fn config_with_personality(personality: Option<Personality>) -> ModelsManagerCon
 }
 
 #[test]
+fn minimal_variant_only_overrides_managed_astra() {
+    let mut model = model_info_from_slug("gpt-6.3-astra");
+    model
+        .model_messages
+        .as_mut()
+        .unwrap()
+        .persistent_instructions = Some("catalog persistence".into());
+    let config = ModelsManagerConfig::default();
+    let baseline = resolve_overrides(model.clone(), &config, None);
+    let minimal = resolve_overrides(model.clone(), &config, Some("1"));
+    let mut expected = baseline.clone();
+    let messages = expected.model_messages.as_mut().unwrap();
+    messages.instructions_template = Some(MINIMAL_ASTRA.into());
+    messages.persistent_instructions = Some(MINIMAL_PERSISTENT.into());
+    assert_eq!(minimal, expected);
+    for config in [
+        ModelsManagerConfig {
+            base_instructions: Some("custom".into()),
+            ..Default::default()
+        },
+        ModelsManagerConfig {
+            model_catalog: Some(codex_protocol::openai_models::ModelsResponse {
+                models: vec![model.clone()],
+            }),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            resolve_overrides(model.clone(), &config, Some("1")),
+            resolve_overrides(model.clone(), &config, None)
+        );
+    }
+    model.slug = "gpt-6.3-astra-preview".to_string();
+    assert_eq!(
+        resolve_overrides(model.clone(), &config, Some("1")),
+        resolve_overrides(model, &config, None)
+    );
+}
+
+#[test]
 fn harness_baseline_changes_only_managed_templates() {
     for (slug, harness) in [
         ("gpt-6.2-sol", Some(HARNESS_6_2_INSTRUCTIONS)),
@@ -48,7 +88,7 @@ fn harness_baseline_changes_only_managed_templates() {
                 .instructions_template = Some(harness.into());
         }
         assert_eq!(
-            with_config_overrides(model.clone(), &ModelsManagerConfig::default()),
+            resolve_overrides(model.clone(), &ModelsManagerConfig::default(), None),
             expected
         );
         let config = ModelsManagerConfig {

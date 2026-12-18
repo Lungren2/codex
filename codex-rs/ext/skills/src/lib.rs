@@ -75,6 +75,9 @@ pub struct HostSkillsRead {
 /// The finalized tool plan exposes skills.read and the pathless prompt is enabled.
 pub struct PathlessHostSkills;
 
+/// Offer the rendered host index through the existing read tool.
+pub struct OnDemandHostIndex;
+
 /// This step exposes both tools used by the bundled settings skill.
 pub struct ShowSettingsSkill;
 
