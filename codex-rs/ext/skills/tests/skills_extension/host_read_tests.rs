@@ -108,6 +108,10 @@ async fn only_visible_host_names_read_their_own_instructions() -> TestResult {
             step.insert(codex_skills_extension::OnDemandHostIndex);
             let compact = harness.render().await?;
             assert!(compact.contains("skill://host-index"), "{compact}");
+            assert!(
+                compact.contains("Skill topics include: repo, write."),
+                "{compact}"
+            );
             assert!(!compact.contains("demo:plan"), "{compact}");
             let readers = harness.tools(step).await;
             let index =
