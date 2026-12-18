@@ -89,7 +89,7 @@ jobs:
           if-no-files-found: error
       - name: Compile core and protocol tests once
         if: github.ref_name != 'codex/check-core-tests'
-        run: cargo nextest archive --locked --cargo-profile dev-small -p codex-core -p codex-protocol -p codex-features -p codex-models-manager -p codex-rollout-trace --archive-file "$env:RUNNER_TEMP/test-inputs/tests.tar.zst"
+        run: cargo nextest archive --locked --cargo-profile dev-small -p codex-core -p codex-protocol -p codex-features -p codex-models-manager -p codex-rollout-trace -p codex-skills-extension --archive-file "$env:RUNNER_TEMP/test-inputs/tests.tar.zst"
       - if: github.ref_name != 'codex/check-core-tests'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
