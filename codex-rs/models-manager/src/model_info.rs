@@ -28,7 +28,7 @@ const MINIMAL_ASTRA: &str = concat!(
 const MINIMAL_PERSISTENT: &str = "Persistent mode is active until disabled. Respect user stops, changes and cancellations. Never create automations in this mode. For requested monitoring keep the turn open, using sleep between checks and update_up_next before sleep when available. A final answer ends the turn.";
 const MINIMAL_DEFAULT: &str = "Default mode supersedes previous modes until changed by developer instructions. Use request_user_input only if available, never for permissions or escalations.";
 
-/// Only opt-in processes using our managed catalog get the experiment.
+/// Only the managed Astra template gets the minimal tool catalog.
 pub fn minimal_astra(model: &ModelInfo) -> bool {
     model.slug == "gpt-6.3-astra"
         && model
@@ -36,7 +36,6 @@ pub fn minimal_astra(model: &ModelInfo) -> bool {
             .as_ref()
             .and_then(|m| m.instructions_template.as_deref())
             == Some(MINIMAL_ASTRA)
-        && std::env::var("CODEX_ASTRA_MINIMAL").as_deref() == Ok("1")
 }
 
 pub fn with_config_overrides(model: ModelInfo, config: &ModelsManagerConfig) -> ModelInfo {
@@ -75,7 +74,7 @@ fn resolve_overrides(
         };
     }
 
-    if variant == Some("1")
+    if variant != Some("0")
         && model.slug == "gpt-6.3-astra"
         && config.base_instructions.is_none()
         && config.model_catalog.is_none()

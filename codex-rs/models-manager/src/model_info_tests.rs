@@ -27,7 +27,7 @@ fn config_with_personality(personality: Option<Personality>) -> ModelsManagerCon
 }
 
 #[test]
-fn minimal_variant_only_overrides_managed_astra() {
+fn minimal_is_the_default_only_for_managed_astra() {
     let mut model = model_info_from_slug("gpt-6.3-astra");
     model
         .model_messages
@@ -35,8 +35,13 @@ fn minimal_variant_only_overrides_managed_astra() {
         .unwrap()
         .persistent_instructions = Some("catalog persistence".into());
     let config = ModelsManagerConfig::default();
-    let baseline = resolve_overrides(model.clone(), &config, None);
-    let minimal = resolve_overrides(model.clone(), &config, Some("1"));
+    let baseline = resolve_overrides(model.clone(), &config, Some("0"));
+    let minimal = resolve_overrides(model.clone(), &config, None);
+    assert!(minimal_astra(&minimal));
+    assert_eq!(
+        resolve_overrides(model.clone(), &config, Some("1")),
+        minimal
+    );
     let mut expected = baseline.clone();
     let messages = expected.model_messages.as_mut().unwrap();
     messages.instructions_template = Some(MINIMAL_ASTRA.into());
@@ -88,7 +93,7 @@ fn harness_baseline_changes_only_managed_templates() {
                 .instructions_template = Some(harness.into());
         }
         assert_eq!(
-            resolve_overrides(model.clone(), &ModelsManagerConfig::default(), None),
+            resolve_overrides(model.clone(), &ModelsManagerConfig::default(), Some("0")),
             expected
         );
         let config = ModelsManagerConfig {
