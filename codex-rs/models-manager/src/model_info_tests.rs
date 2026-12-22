@@ -38,6 +38,13 @@ fn minimal_is_the_default_only_for_managed_astra() {
     let baseline = resolve_overrides(model.clone(), &config, Some("0"));
     let minimal = resolve_overrides(model.clone(), &config, None);
     assert!(minimal_astra(&minimal));
+    let rendered = render_model_instructions(&minimal);
+    assert!(rendered.contains(include_str!("../professional-judgement.md").trim()));
+    assert!(rendered.contains("Require explicit authorization before messaging others"));
+    assert!(
+        !render_model_instructions(&baseline)
+            .contains(include_str!("../professional-judgement.md").trim())
+    );
     assert_eq!(
         resolve_overrides(model.clone(), &config, Some("1")),
         minimal

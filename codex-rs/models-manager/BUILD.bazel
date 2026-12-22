@@ -6,6 +6,7 @@ codex_rust_crate(
         "harness-6.2.md",
         "harness-6.3.md",
         "models.json",
+        "professional-judgement.md",
         "prompt.md",
     ],
     crate_name = "codex_models_manager",

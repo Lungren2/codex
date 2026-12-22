@@ -617,6 +617,7 @@ pub(crate) async fn run_turn(
             turn_context.extension_data.remove::<PendingInputInFlight>();
         }
         let window_id = sess.current_window_id().await;
+        super::work_update::before_sampling(&sess, &turn_context).await;
         super::rollout_budget::maybe_record_reminder(
             sess.as_ref(),
             turn_context.as_ref(),

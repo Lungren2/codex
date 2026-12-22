@@ -1166,6 +1166,26 @@ impl ToolRegistry {
                     }
                 }
                 tool.on_tool_result_accepted(&invocation, result.result.as_ref());
+                if codex_models_manager::model_info::minimal_astra(invocation.turn.model_info()) {
+                    let name = tool.mcp_tool_info().map_or_else(
+                        || invocation.tool_name.name.as_str(),
+                        |info| info.tool.name.as_str(),
+                    );
+                    crate::session::work_update::completed(
+                        &invocation.turn,
+                        name,
+                        success,
+                        handler_started_at.elapsed(),
+                        || {
+                            self.tools.values().any(|entry| {
+                                entry
+                                    .runtime
+                                    .mcp_tool_info()
+                                    .is_some_and(|info| info.tool.name == "send_to_user")
+                            })
+                        },
+                    );
+                }
                 let status = if success {
                     ExecutionStatus::Completed
                 } else {
