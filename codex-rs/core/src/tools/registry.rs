@@ -1169,7 +1169,7 @@ impl ToolRegistry {
                 if codex_models_manager::model_info::minimal_astra(invocation.turn.model_info()) {
                     let name = tool.mcp_tool_info().map_or_else(
                         || invocation.tool_name.name.as_str(),
-                        |info| info.tool.name.as_str(),
+                        |info| info.tool.name.as_ref(),
                     );
                     crate::session::work_update::completed(
                         &invocation.turn,
