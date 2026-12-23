@@ -1,38 +1,21 @@
-//! Keep fork prompt diagnostics around the upstream request builder.
+//! Capture pre-transform diagnostics only for traced inference attempts.
 
-use super::BuiltResponsesRequest;
 use super::ModelClient;
 use super::Prompt;
 use super::PromptAssemblyTracePayload;
+use super::ResponsesApiRequest;
 use super::Result;
-use crate::responses_metadata::CodexResponsesMetadata;
 use codex_config::types::ExperimentalResponsesLitePrefixOrder;
-use codex_protocol::config_types::ReasoningSummary as ReasoningSummaryConfig;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ModelInfo;
-use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 
 impl ModelClient {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn build_responses_request_with_prompt_assembly(
+    pub(super) fn prompt_assembly(
         &self,
         prompt: &Prompt,
         model_info: &ModelInfo,
-        effort: Option<ReasoningEffortConfig>,
-        summary: ReasoningSummaryConfig,
-        service_tier: Option<String>,
-        responses_metadata: &CodexResponsesMetadata,
-        include_internal: bool,
-    ) -> Result<BuiltResponsesRequest> {
-        let request = self.build_responses_request(
-            prompt,
-            model_info,
-            effort,
-            summary,
-            service_tier,
-            responses_metadata,
-            include_internal,
-        )?;
+        request: &ResponsesApiRequest,
+    ) -> Result<PromptAssemblyTracePayload> {
         let tools = if model_info.use_responses_lite {
             request
                 .input
@@ -72,7 +55,7 @@ impl ModelClient {
                 prefix_order.reverse();
             }
         }
-        let prompt_assembly = PromptAssemblyTracePayload {
+        Ok(PromptAssemblyTracePayload {
             model: model_info.slug.clone(),
             prompt_profile: "stock".to_string(),
             base_instructions: prompt.base_instructions.text.clone(),
@@ -82,10 +65,6 @@ impl ModelClient {
             tools,
             responses_lite: model_info.use_responses_lite,
             responses_lite_prefix_order: prefix_order,
-        };
-        Ok(BuiltResponsesRequest {
-            request,
-            prompt_assembly,
         })
     }
 }

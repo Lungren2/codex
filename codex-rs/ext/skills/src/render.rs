@@ -19,6 +19,8 @@ use crate::catalog_prompt::SkillPromptKind;
 use crate::catalog_prompt::render_available_skills_body;
 use crate::fragments::AvailableSkillsInstructions;
 use crate::host_aliases::shared_host_alias_roots;
+use crate::plugin_index::AdmittedSkill;
+use crate::plugin_index::SkillKind;
 
 const DEFAULT_SKILL_METADATA_CHAR_BUDGET: usize = 8_000;
 const MAX_CONFIGURED_SKILL_METADATA_TOKEN_BUDGET: usize = 10_000;
@@ -365,6 +367,7 @@ impl<'a> SkillLine<'a> {
 
 struct RenderedSkillLines {
     lines: Vec<String>,
+    admitted: Vec<AdmittedSkill>,
     /// Only needed when some rows were omitted.
     included_ids: Option<Vec<String>>,
     omitted_count: usize,
@@ -479,6 +482,7 @@ fn render_allocated_skill_lines(
     allocations: &[SkillLineAllocation],
 ) -> RenderedSkillLines {
     let mut lines = Vec::new();
+    let mut admitted = Vec::new();
     let mut included_ids = allocations
         .iter()
         .any(|a| matches!(a, SkillLineAllocation::Omitted))
@@ -505,6 +509,22 @@ fn render_allocated_skill_lines(
                     truncated_description_count = truncated_description_count.saturating_add(1);
                 }
                 lines.push(line.render_with_description_chars(*description_chars));
+                if matches!(line.format, SkillLineFormat::HostName) {
+                    let entry = line.entry;
+                    let kind = if line.name != entry.name {
+                        SkillKind::Other
+                    } else if entry.plugin_id.is_some() || entry.remote_plugin_id.is_some() {
+                        SkillKind::Plugin
+                    } else if entry.prompt_scope() == Some(SkillScope::Repo) {
+                        SkillKind::Repo
+                    } else {
+                        SkillKind::Other
+                    };
+                    admitted.push(AdmittedSkill {
+                        name: line.name.to_owned(),
+                        kind,
+                    });
+                }
                 if let Some(ids) = &mut included_ids {
                     ids.push(line.catalog_id());
                 }
@@ -513,6 +533,7 @@ fn render_allocated_skill_lines(
     }
     RenderedSkillLines {
         lines,
+        admitted,
         included_ids,
         omitted_count,
         truncated_description_chars,
@@ -565,6 +586,7 @@ struct RenderedCatalog {
     prompt: SkillPrompt,
     skill_root_lines: Vec<String>,
     skill_lines: Vec<String>,
+    admitted: Vec<AdmittedSkill>,
     included_ids: Option<Vec<String>>,
     report: SkillRenderReport,
 }
@@ -573,6 +595,7 @@ pub(crate) struct AvailableSkillsRender {
     pub(crate) prompt: SkillPrompt,
     pub(crate) skill_root_lines: Vec<String>,
     pub(crate) skill_lines: Vec<String>,
+    pub(crate) admitted: Vec<AdmittedSkill>,
     included_ids: Option<Vec<String>>,
     /// Populated for delta-enabled world state after selecting the final rendering.
     /// Includes all eligible entries, even skills omitted from `skill_lines`.
@@ -871,6 +894,7 @@ fn render_combined_group(
 ) -> AvailableSkillsRender {
     let RenderedSkillLines {
         mut lines,
+        admitted,
         included_ids,
         omitted_count,
         truncated_description_chars,
@@ -884,6 +908,7 @@ fn render_combined_group(
         skill_root_lines,
         entries: BTreeMap::new(),
         skill_lines: lines,
+        admitted,
         included_ids,
         preserve_empty_fragment: false,
         report: SkillRenderReport {
@@ -1048,6 +1073,7 @@ fn render_catalog(
     let total_count = skill_lines.len();
     let RenderedSkillLines {
         lines: mut rendered_lines,
+        mut admitted,
         mut included_ids,
         omitted_count: mut omitted,
         truncated_description_chars,
@@ -1067,6 +1093,7 @@ fn render_catalog(
             let Some(rendered) = rendered_lines.pop() else {
                 break;
             };
+            admitted.pop();
             if let Some(ids) = &mut included_ids {
                 ids.pop();
             }
@@ -1079,6 +1106,7 @@ fn render_catalog(
         prompt,
         skill_root_lines,
         skill_lines: rendered_lines,
+        admitted,
         included_ids,
         report: SkillRenderReport {
             total_count,

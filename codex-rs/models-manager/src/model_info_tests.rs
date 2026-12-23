@@ -51,9 +51,23 @@ fn minimal_is_the_default_only_for_managed_astra() {
     );
     let mut expected = baseline.clone();
     let messages = expected.model_messages.as_mut().unwrap();
+    messages.managed_minimal_astra = true;
     messages.instructions_template = Some(MINIMAL_ASTRA.into());
     messages.persistent_instructions = Some(MINIMAL_PERSISTENT.into());
     assert_eq!(minimal, expected);
+    let mut revised = minimal.clone();
+    revised
+        .model_messages
+        .as_mut()
+        .unwrap()
+        .instructions_template = Some("revised prose".into());
+    assert!(minimal_astra(&revised));
+    assert!(!minimal_astra(&resolve_overrides(
+        revised,
+        &config,
+        Some("0")
+    )));
+    assert!(!minimal_astra(&baseline));
     for config in [
         ModelsManagerConfig {
             base_instructions: Some("custom".into()),
@@ -190,6 +204,7 @@ fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
         computer_use: Some("  # Native policy\r\n\n${native_markdown}\n".into()),
     };
     let mut messages = ModelMessages {
+        managed_minimal_astra: false,
         apps: Some(AppsMessages {
             usage_instructions: Some("Catalog Apps instructions.".into()),
         }),

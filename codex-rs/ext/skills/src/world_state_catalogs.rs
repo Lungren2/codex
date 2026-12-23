@@ -318,34 +318,13 @@ impl<'a> CatalogRenderingContext<'a> {
                 .as_ref()
                 .and_then(|reads| reads.snapshot.as_deref())
         {
-            let plugins = catalogs
-                .host
-                .catalog
-                .entries
-                .iter()
-                .filter(|entry| {
-                    entry.is_model_visible()
-                        && (entry.plugin_id.is_some() || entry.remote_plugin_id.is_some())
-                })
-                .map(|entry| entry.name.as_str())
-                .collect();
             if on_demand {
-                let repo = catalogs
-                    .host
-                    .catalog
-                    .entries
-                    .iter()
-                    .filter(|entry| {
-                        entry.is_model_visible() && entry.prompt_scope() == Some(SkillScope::Repo)
-                    })
-                    .map(|entry| entry.name.as_str())
-                    .collect();
-                preview = snapshot.project.preview(&host.skill_lines, &plugins, &repo);
+                preview = snapshot.project.preview(&host.admitted);
             }
             if self.step_state.config.omit_descriptions {
                 snapshot
                     .project
-                    .compact(&mut host.skill_lines, &plugins, |line| {
+                    .compact(&mut host.skill_lines, &host.admitted, |line| {
                         crate::render::metadata_line_cost(filesystem_budget, line)
                     });
             }

@@ -626,6 +626,11 @@ impl ModelInfo {
 /// retained for model catalog compatibility.
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct ModelMessages {
+    /// Runtime selection only; a catalog cannot opt into managed behavior.
+    #[serde(skip)]
+    #[ts(skip)]
+    #[schemars(skip)]
+    pub managed_minimal_astra: bool,
     /// Optional time budget for each root Persistent turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistent_turn_budget: Option<PersistentTurnBudget>,
@@ -1919,6 +1924,7 @@ mod tests {
     #[test]
     fn models_response_prefers_template_and_preserves_message_siblings() {
         let messages = ModelMessages {
+            managed_minimal_astra: false,
             apps: Some(AppsMessages {
                 usage_instructions: Some("Literal Apps {{guidance}}".into()),
             }),

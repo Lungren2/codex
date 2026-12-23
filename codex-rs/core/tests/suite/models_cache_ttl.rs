@@ -701,6 +701,7 @@ fn test_remote_model(slug: &str, priority: i32) -> ModelInfo {
         available_access_programs: None,
         upgrade: None,
         model_messages: Some(ModelMessages {
+            managed_minimal_astra: false,
             apps: None,
             plugins: None,
             content_filter_guidance: None,

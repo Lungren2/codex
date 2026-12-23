@@ -36,10 +36,7 @@ async fn responses_lite_request_retains_pre_transform_prompt_debug_data() -> any
         TestCodexResponsesRequestKind::Turn,
     );
 
-    let super::super::BuiltResponsesRequest {
-        request,
-        prompt_assembly,
-    } = client.build_responses_request_with_prompt_assembly(
+    let request = client.build_responses_request(
         &prompt,
         &model_info,
         /*effort*/ None,
@@ -50,7 +47,7 @@ async fn responses_lite_request_retains_pre_transform_prompt_debug_data() -> any
     )?;
 
     assert_eq!(
-        prompt_assembly,
+        client.prompt_assembly(&prompt, &model_info, &request)?,
         codex_rollout_trace::PromptAssemblyTracePayload {
             model: "gpt-test".to_string(),
             prompt_profile: "stock".to_string(),
@@ -89,7 +86,7 @@ async fn responses_lite_request_retains_pre_transform_prompt_debug_data() -> any
         },
         ..prompt.clone()
     };
-    let empty_base = client.build_responses_request_with_prompt_assembly(
+    let empty_base = client.build_responses_request(
         &empty_base_prompt,
         &model_info,
         /*effort*/ None,
@@ -99,11 +96,13 @@ async fn responses_lite_request_retains_pre_transform_prompt_debug_data() -> any
         /*include_internal*/ true,
     )?;
     assert_eq!(
-        empty_base.prompt_assembly.responses_lite_prefix_order,
+        client
+            .prompt_assembly(&empty_base_prompt, &model_info, &empty_base)?
+            .responses_lite_prefix_order,
         Vec::<String>::new()
     );
     assert!(matches!(
-        empty_base.request.input.as_slice(),
+        empty_base.input.as_slice(),
         [ResponseItem::Message { role, .. }]
             if role == "user"
     ));

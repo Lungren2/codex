@@ -6,6 +6,19 @@ use std::collections::HashSet;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Project(pub(crate) BTreeSet<&'static str>);
 
+/// A pathless host row admitted by the metadata allocator, before grouping.
+pub(crate) struct AdmittedSkill {
+    pub(crate) name: String,
+    pub(crate) kind: SkillKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SkillKind {
+    Plugin,
+    Repo,
+    Other,
+}
+
 fn simple(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
@@ -59,20 +72,12 @@ impl Project {
 
     /// Sample the admitted names before compacting them into plugin groups.
     /// These are topics, not read handles: opaque plugin IDs stay in the index.
-    pub(crate) fn preview(
-        &self,
-        lines: &[String],
-        plugins: &HashSet<&str>,
-        repo: &HashSet<&str>,
-    ) -> String {
+    pub(crate) fn preview(&self, admitted: &[AdmittedSkill]) -> String {
         let mut choices = Vec::new();
-        for line in lines {
-            let Some(name) = line.strip_prefix("- ") else {
-                continue;
-            };
-            let name = name.split_once(": ").map_or(name, |(handle, _)| handle);
-            let (family, topic, rank) = if plugins.contains(name)
-                && let Some((prefix, child)) = name.split_once(':')
+        for skill in admitted {
+            let name = skill.name.as_str();
+            let (family, topic, rank) = if skill.kind == SkillKind::Plugin
+                && let Some((prefix, child)) = skill.name.split_once(':')
                 && simple(prefix)
                 && simple(child)
             {
@@ -87,7 +92,11 @@ impl Project {
                     if relevant { 0 } else { 3 },
                 )
             } else if simple(name) {
-                (name, name, if repo.contains(name) { 1 } else { 2 })
+                (
+                    name,
+                    name,
+                    if skill.kind == SkillKind::Repo { 1 } else { 2 },
+                )
             } else {
                 continue;
             };
@@ -117,15 +126,15 @@ impl Project {
     pub(crate) fn compact(
         &self,
         lines: &mut Vec<String>,
-        plugins: &HashSet<&str>,
+        admitted: &[AdmittedSkill],
         cost: impl Fn(&str) -> usize,
     ) {
         let mut groups = BTreeMap::<&str, Vec<&str>>::new();
         let mut other = Vec::new();
-        for line in lines.iter() {
-            if let Some(name) = line.strip_prefix("- ")
-                && plugins.contains(name)
-                && let Some((prefix, child)) = name.split_once(':')
+        for (index, line) in lines.iter().enumerate() {
+            if let Some(skill) = admitted.get(index)
+                && skill.kind == SkillKind::Plugin
+                && let Some((prefix, child)) = skill.name.split_once(':')
                 && simple(prefix)
                 && simple(child)
             {

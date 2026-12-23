@@ -34,8 +34,7 @@ pub fn minimal_astra(model: &ModelInfo) -> bool {
         && model
             .model_messages
             .as_ref()
-            .and_then(|m| m.instructions_template.as_deref())
-            == Some(MINIMAL_ASTRA)
+            .is_some_and(|messages| messages.managed_minimal_astra)
 }
 
 pub fn with_config_overrides(model: ModelInfo, config: &ModelsManagerConfig) -> ModelInfo {
@@ -80,6 +79,7 @@ fn resolve_overrides(
         && config.model_catalog.is_none()
     {
         let messages = model.model_messages.get_or_insert_default();
+        messages.managed_minimal_astra = true;
         messages.instructions_template = Some(MINIMAL_ASTRA.into());
         // None reactivates the bundled workflow. Keep disabled modes disabled.
         if messages.persistent_instructions.as_deref() != Some("") {
@@ -96,6 +96,9 @@ fn resolve_overrides(
         return model;
     }
 
+    if let Some(messages) = &mut model.model_messages {
+        messages.managed_minimal_astra = false;
+    }
     let base_override = config.base_instructions.as_deref().or(
         match (&config.model_catalog, model.slug.as_str()) {
             (None, "gpt-6.2-sol" | "gpt-6.2-astra") => Some(HARNESS_6_2_INSTRUCTIONS),

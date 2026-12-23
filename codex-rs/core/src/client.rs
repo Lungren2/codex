@@ -393,11 +393,6 @@ pub struct ModelClient {
     required_cyber_access_programs: Option<Arc<cyber_access_program::RequiredCyberAccessPrograms>>,
 }
 
-struct BuiltResponsesRequest {
-    request: ResponsesApiRequest,
-    prompt_assembly: PromptAssemblyTracePayload,
-}
-
 /// A turn-scoped streaming session created from a [`ModelClient`].
 ///
 /// The session establishes a Responses WebSocket connection lazily and reuses it across multiple
@@ -2342,10 +2337,7 @@ impl ResponsesHttpExecutor<'_> {
                 )
                 .await;
 
-            let BuiltResponsesRequest {
-                mut request,
-                prompt_assembly,
-            } = self.client.build_responses_request_with_prompt_assembly(
+            let mut request = self.client.build_responses_request(
                 prompt,
                 model_info,
                 sampling.reasoning_effort.clone(),
@@ -2420,6 +2412,10 @@ impl ResponsesHttpExecutor<'_> {
                 &mut request.client_metadata,
             );
             let inference_trace_attempt = inference_trace.start_attempt();
+            let prompt_assembly = inference_trace_attempt
+                .is_enabled()
+                .then(|| self.client.prompt_assembly(prompt, model_info, &request))
+                .transpose()?;
             inference_trace_attempt.add_request_headers(&mut options.extra_headers);
             if let Some(input) = tool_metadata::bounded_input(&request, &request.input) {
                 if let Some(recorder) = &self.client.executed_tool_calls {
@@ -2446,7 +2442,7 @@ impl ResponsesHttpExecutor<'_> {
                             .prepared_prompt_for_trace(&inference_trace_attempt, prompt),
                         history_ids,
                         || Ok(None),
-                        Some(prompt_assembly),
+                        prompt_assembly,
                     );
                 })
                 .await;
@@ -2577,10 +2573,7 @@ impl ModelClientSession {
                 pending_retry,
             )
             .map_err(|error| self.client.state.provider.map_api_error(error))?;
-            let BuiltResponsesRequest {
-                mut request,
-                prompt_assembly,
-            } = self.client.build_responses_request_with_prompt_assembly(
+            let mut request = self.client.build_responses_request(
                 prompt,
                 model_info,
                 sampling.reasoning_effort.clone(),
@@ -2739,6 +2732,10 @@ impl ModelClientSession {
             } else {
                 inference_trace.start_attempt()
             };
+            let prompt_assembly = inference_trace_attempt
+                .is_enabled()
+                .then(|| self.client.prompt_assembly(prompt, model_info, &request))
+                .transpose()?;
             let (previous_response_id, mut incremental_items) = match continuation {
                 Some(continuation) => (Some(continuation.response_id), Some(continuation.items)),
                 None => (None, None),
@@ -2873,7 +2870,7 @@ impl ModelClientSession {
                                     .map(|r| serde_json::to_vec(&WarmupContext { input: &r.input }))
                                     .transpose()
                             },
-                            Some(prompt_assembly),
+                            prompt_assembly,
                         )
                     },
                 )

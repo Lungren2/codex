@@ -206,6 +206,7 @@ impl<'a> PreparedSkillCatalog<'a> {
             prompt: selected.prompt,
             skill_root_lines: selected.skill_root_lines,
             skill_lines: selected.skill_lines,
+            admitted: selected.admitted,
             included_ids: selected.included_ids,
             entries: BTreeMap::new(),
             preserve_empty_fragment: self.policy.style == SkillCatalogRenderStyle::CoreCompatible,
