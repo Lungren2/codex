@@ -9,6 +9,7 @@ use codex_extension_api::ExtensionRegistryBuilder;
 use codex_skills_extension::HostSkillsLoadInput;
 use codex_skills_extension::SkillsExtensionConfig;
 use codex_skills_extension::install;
+use core_test_support::responses::mount_sse_once;
 use pretty_assertions::assert_eq;
 use std::sync::Arc;
 
@@ -61,12 +62,10 @@ async fn windows_elevated_repository_skills_enforce_cached_read_denials() -> any
         });
     let harness = TestCodexHarness::with_builder(builder).await?;
     let test = harness.test();
-    let responses = mount_sse_sequence(
+    // A sequence mock verifies its count on drop, masking errors between the two turns.
+    let first = mount_sse_once(
         harness.server(),
-        vec![
-            sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-            sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
-        ],
+        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
     )
     .await;
     let cwd = &test.config.cwd;
@@ -138,7 +137,8 @@ async fn windows_elevated_repository_skills_enforce_cached_read_denials() -> any
     assert!(
         snapshot
             .read_skill_text(&allowed, &[&restricted])
-            .await?
+            .await
+            .context("read allowed repository skill under the elevated policy")?
             .contains(ORIGINAL_BODY)
     );
     snapshot
@@ -148,15 +148,18 @@ async fn windows_elevated_repository_skills_enforce_cached_read_denials() -> any
 
     let file_path = cwd.join(".agents/skills/windows-file/SKILL.md");
     std::fs::remove_file(&file_path)?;
-    std::os::windows::fs::symlink_file(cwd.join("denied/SKILL.md"), &file_path)?;
+    std::os::windows::fs::symlink_file(cwd.join("denied/SKILL.md"), &file_path)
+        .context("create file symlink to denied skill")?;
     let directory_path = cwd.join(".agents/skills/windows-directory");
     std::fs::remove_dir_all(&directory_path)?;
-    std::os::windows::fs::symlink_dir(cwd.join("denied"), &directory_path)?;
+    std::os::windows::fs::symlink_dir(cwd.join("denied"), &directory_path)
+        .context("create directory symlink to denied skill")?;
     for skill in [&file, &directory] {
         assert!(
             snapshot
                 .read_skill_text(skill, &[&open])
-                .await?
+                .await
+                .with_context(|| format!("read linked skill {} without restrictions", skill.name))?
                 .contains(PRIVATE_BODY)
         );
         snapshot
@@ -164,14 +167,18 @@ async fn windows_elevated_repository_skills_enforce_cached_read_denials() -> any
             .await
             .expect_err("symlink target must be denied");
     }
+    let second = mount_sse_once(
+        harness.server(),
+        sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
+    )
+    .await;
     test.submit_turn_with_permission_profile(
         "Use $windows-revoked, $windows-file, and $windows-directory if available.",
         permissions,
     )
     .await?;
 
-    let requests = responses.requests();
-    assert_eq!(requests.len(), 2);
+    let requests = [first.single_request(), second.single_request()];
     let initial = requests[0].message_input_texts("developer").join("\n");
     for name in ["allowed", "revoked", "file", "directory"] {
         assert!(initial.contains(&format!("- windows-{name}:")));
@@ -191,7 +198,8 @@ async fn windows_elevated_repository_skills_enforce_cached_read_denials() -> any
     assert!(
         snapshot
             .read_skill_text(&allowed, &[&restricted])
-            .await?
+            .await
+            .context("read allowed repository skill under the elevated policy")?
             .contains(ORIGINAL_BODY)
     );
     assert!(
