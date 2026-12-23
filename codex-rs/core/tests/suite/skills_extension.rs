@@ -2502,6 +2502,8 @@ async fn executor_skill_invocation_is_environment_scoped_and_deduplicated() -> R
             .expect("skill path should have a parent"),
     )?;
     std::fs::write(&skill_path, "executor skill contents\n")?;
+    // Use the same long path for the catalog and PowerShell, even with an 8.3 TEMP alias.
+    let skill_path = dunce::canonicalize(skill_path)?;
     let skill_uri = PathUri::from_host_native_path(&skill_path)?;
     let catalog = SkillCatalog {
         is_partial: false,

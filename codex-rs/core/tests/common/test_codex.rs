@@ -1020,7 +1020,16 @@ impl TestCodexBuilder {
                     let cwd = executor_path_uri(&config.cwd)?;
                     let mut selection = test_env.selection().clone();
                     selection.cwd = cwd.clone();
-                    selection.workspace_roots = vec![cwd];
+                    // Canonicalizing a Windows cwd must not discard extra roots set by the fixture.
+                    selection.workspace_roots = if config.workspace_roots.contains(&config.cwd) {
+                        config
+                            .workspace_roots
+                            .iter()
+                            .map(executor_path_uri)
+                            .collect::<Result<Vec<_>>>()?
+                    } else {
+                        vec![cwd]
+                    };
                     test_env.selection = selection;
                     Some(vec![test_env.request()])
                 } else {

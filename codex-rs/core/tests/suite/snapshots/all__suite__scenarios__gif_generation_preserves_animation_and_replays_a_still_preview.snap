@@ -16,10 +16,11 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=1eceb48fc2f46310):
-        - namespace/functions; hash=d4e82db084513a6a
+00:additional_tools/developer (3; hash=91fbeb87ddfbdf9f):
+        - namespace/functions; hash=66f378781611f6bb
           - function/exec_command
           - function/write_stdin
+          - function/read_command_output
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models

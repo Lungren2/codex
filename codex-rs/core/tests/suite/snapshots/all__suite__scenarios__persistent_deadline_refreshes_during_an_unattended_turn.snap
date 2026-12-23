@@ -6,10 +6,11 @@ Scenario: Persistent renews the deadline at 12 and 24 hours without user input. 
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (4; hash=db7496de3eef848a):
-        - namespace/functions; hash=0fd0b8b78d51899b
+00:additional_tools/developer (4; hash=38996df14b9e177f):
+        - namespace/functions; hash=8fa1aea3b6227cce
           - function/exec_command
           - function/write_stdin
+          - function/read_command_output
           - function/request_user_input_async
           - custom/apply_patch
           - function/view_image

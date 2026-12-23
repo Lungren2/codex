@@ -100,6 +100,14 @@ filter = 'package(codex-core) & kind(test) & test(apply_patch_cli)'
 test-group = 'core_apply_patch_cli_integration'
 
 [[profile.default.overrides]]
+# This test waits up to 300s for ACL refresh and 120s each for approval and completion.
+# Let those phase-specific deadlines report the failing operation before nextest kills it.
+platform = 'cfg(windows)'
+filter = 'package(codex-core) & binary(windows_sandbox) & test(=windows_elevated_approved_git_pull_preserves_deny_read)'
+slow-timeout = { period = "1m", terminate-after = 10 }
+test-group = 'windows_sandbox_accounts'
+
+[[profile.default.overrides]]
 # These cases share the runner's elevated sandbox accounts. Queue them before
 # starting their timeout; their file lock still coordinates other test processes.
 platform = 'cfg(windows)'
