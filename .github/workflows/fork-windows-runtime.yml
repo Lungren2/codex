@@ -174,6 +174,8 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $selection += '--no-tests=pass'
           }
+          # Elevated sandbox fixtures need an inheriting directory outside the runner user profile.
+          $env:TEMP = $env:TMP = (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "sandbox-fixtures")).FullName
           just test @selection
           exit $LASTEXITCODE
       - name: Build the desktop runtime

@@ -152,6 +152,8 @@ jobs:
           REFERENCE_FILTER: ${{ inputs.test_filter }}
         working-directory: codex-rs
         run: |
+          # Elevated sandbox fixtures need an inheriting directory outside the runner user profile.
+          $env:TEMP = $env:TMP = (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "sandbox-fixtures")).FullName
           $inputs = "$env:RUNNER_TEMP/test-inputs"
           foreach ($file in Get-ChildItem "$inputs/helpers/*.exe") {
             [Environment]::SetEnvironmentVariable("CARGO_BIN_EXE_$($file.BaseName)", $file.FullName, 'Process')
