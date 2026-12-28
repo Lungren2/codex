@@ -1387,18 +1387,21 @@ pub const FEATURES: &[FeatureSpec] = &[
     },
     FeatureSpec {
         id: Feature::WorkingState,
+        audience: Audience::General,
         key: "working_state",
         stage: Stage::UnderDevelopment,
         default_enabled: false,
     },
     FeatureSpec {
         id: Feature::GroupedSearchOutput,
+        audience: Audience::General,
         key: "grouped_search_output",
         stage: Stage::UnderDevelopment,
         default_enabled: true,
     },
     FeatureSpec {
         id: Feature::DiagnosticCommandOutput,
+        audience: Audience::General,
         key: "diagnostic_command_output",
         stage: Stage::UnderDevelopment,
         default_enabled: true,
