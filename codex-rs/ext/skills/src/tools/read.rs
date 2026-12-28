@@ -194,7 +194,7 @@ impl ToolExecutor for ReadTool {
                         &metadata,
                         start,
                         response_byte_budget,
-                        |offset| pagination_cursor(index, offset),
+                        || value_fingerprint(index),
                     )?;
                     outcome = "success";
                     return skill_json_output(&response, SkillSourceKind::Host);
