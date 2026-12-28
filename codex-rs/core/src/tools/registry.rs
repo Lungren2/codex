@@ -1187,13 +1187,15 @@ impl ToolRegistry {
                     }
                 }
                 tool.on_tool_result_accepted(&invocation, result.result.as_ref());
-                if codex_models_manager::model_info::minimal_astra(invocation.turn.model_info()) {
+                if codex_models_manager::model_info::minimal_astra(
+                    &invocation.step_context.settings.model_info,
+                ) {
                     let name = tool.mcp_tool_info().map_or_else(
                         || invocation.tool_name.name.as_str(),
                         |info| info.tool.name.as_ref(),
                     );
                     crate::session::work_update::completed(
-                        &invocation.turn,
+                        &invocation.step_context.turn,
                         name,
                         success,
                         handler_started_at.elapsed(),
