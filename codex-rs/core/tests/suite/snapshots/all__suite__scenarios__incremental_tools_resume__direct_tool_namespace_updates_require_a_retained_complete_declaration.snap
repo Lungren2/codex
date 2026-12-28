@@ -6,10 +6,11 @@ Scenario: An unchanged direct namespace returns by name after resume. Changed, p
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=a184d3e0e7dce817):
-        - namespace/functions; hash=d4e82db084513a6a
+00:additional_tools/developer (3; hash=886cfa7f9669a19c):
+        - namespace/functions; hash=66f378781611f6bb
           - function/exec_command
           - function/write_stdin
+          - function/read_command_output
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models
@@ -99,10 +100,11 @@ Scenario: An unchanged direct namespace returns by name after resume. Changed, p
 
 ## Window 2 (after request 10: input diverged at item 00)
 -- request 11 (turn) --
-00:additional_tools/developer (2; hash=b44756f2b8b84f6a):
-        - namespace/functions; hash=d4e82db084513a6a
+00:additional_tools/developer (2; hash=76ec914f73366a3d):
+        - namespace/functions; hash=66f378781611f6bb
           - function/exec_command
           - function/write_stdin
+          - function/read_command_output
           - custom/apply_patch
           - function/view_image
           - function/list_agent_models

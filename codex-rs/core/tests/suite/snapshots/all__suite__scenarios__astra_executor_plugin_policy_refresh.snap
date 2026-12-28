@@ -16,8 +16,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (request) --
-00:additional_tools/developer (3; hash=172d8a50564e59f5):
-        - namespace/functions; hash=0dcb89cfd902ba24
+00:additional_tools/developer (3; hash=a232087964709909):
+        - namespace/functions; hash=6e9d31d53ce9af0e
           - custom/exec
           - function/wait
           - function/request_user_input_async
