@@ -522,7 +522,9 @@ fn render_allocated_skill_lines(
                     truncated_description_count = truncated_description_count.saturating_add(1);
                 }
                 lines.push(line.render_with_description_chars(*description_chars));
-                if matches!(line.format, SkillLineFormat::HostName) {
+                if matches!(line.format, SkillLineFormat::Name)
+                    && matches!(line.entry.authority.kind, SkillSourceKind::Host)
+                {
                     let entry = line.entry;
                     let kind = if line.name != entry.name {
                         SkillKind::Other
