@@ -28,6 +28,12 @@ platform = 'cfg(windows)'
 filter = 'package(codex-core) & (test(=suite::code_mode::code_mode_excludes_mcp_servers_using_their_configured_identity) | test(=suite::code_mode::mcp_code_mode_exclusion_does_not_change_direct_mode_tool_exposure))'
 slow-timeout = { period = "1m", terminate-after = 4 }
 
+[[profile.default.overrides]]
+# These PTY tests must reach reverse search while the startup color reply is still pending.
+# Keep competing tests out of that window, as in tui/BUILD.bazel.
+filter = 'package(codex-tui) & binary(=all) & test(::startup_idle_escape::)'
+threads-required = "num-test-threads"
+
 [profile.default.junit]
 path = "junit.xml"
 
@@ -114,6 +120,8 @@ platform = 'cfg(windows)'
 filter = '''
     (package(codex-core) & binary(windows_sandbox)) |
     (package(codex-exec-server) & test(file_system_elevated_relative_read_denial_uses_policy_cwd)) |
+    (package(codex-exec-server) & test(tmpdir_uses_command_environment_over_rpc::elevated)) |
+    (package(codex-windows-sandbox) & test(=staging_replaces_a_stale_setup_then_reuses_its_mapped_image)) |
     (package(codex-windows-sandbox) & test(elevated_non_tty_cmd_forwards_env_output_and_exit))
 '''
 test-group = 'windows_sandbox_accounts'

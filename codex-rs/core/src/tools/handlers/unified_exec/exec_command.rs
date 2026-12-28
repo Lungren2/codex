@@ -240,7 +240,7 @@ impl ExecCommandHandler {
             cancellation_token,
             call_id.to_string(),
         );
-        let turn_environment = selected_executor(&environments, &step_context.environments)?;
+        let turn_environment = selected_executor(&environments, &step_context)?;
         let parsed =
             ParsedExecCommand::parse(&arguments, &session, &step_context, turn_environment)?;
         let output_format = parsed.args.output_format;
@@ -326,7 +326,7 @@ impl ExecCommandHandler {
         if prepared.completion_timeout.is_none() && context.cancellation_token.is_cancelled() {
             return Ok(aborted());
         }
-        let process_id = manager.allocate_process_id().await;
+        let reservation = manager.reserve_process_id().await;
         let hook_command = prepared.hook_command.clone();
         let tool_cwd =
             (!prepared.turn_environment.environment().is_remote()).then(|| prepared.cwd.clone());
@@ -338,7 +338,7 @@ impl ExecCommandHandler {
                 .network_for(prepared.turn_environment.permission_profile())
                 .cloned(),
             prepared,
-            process_id,
+            reservation,
         };
         let result = match request.prepared.completion_timeout {
             Some(timeout) => {
@@ -482,10 +482,7 @@ impl CoreToolRuntime for ExecCommandHandler {
             return Ok(None);
         };
         let args: ExecCommandWorkdirArgs = parse_arguments(arguments)?;
-        let environment = selected_executor(
-            &invocation.environments,
-            &invocation.step_context.environments,
-        )?;
+        let environment = selected_executor(&invocation.environments, &invocation.step_context)?;
         let cwd = args.resolve_cwd(environment)?;
         // Hook scripts execute on the host. Remote command paths cannot replace
         // the host cwd in hook input, even when both machines use the same OS.

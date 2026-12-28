@@ -10,6 +10,7 @@ use codex_extension_api::ToolExecutor;
 use codex_extension_api::ToolExecutorFuture;
 use codex_extension_api::ToolName;
 use codex_extension_api::ToolSpec;
+use codex_tools::ToolExposure;
 use codex_utils_path_uri::PathUri;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -27,10 +28,10 @@ use super::InstallationLocation;
 use super::InstallationSource;
 use super::MAX_HANDLE_BYTES;
 use super::MAX_SKILL_RESPONSE_BYTES;
+use super::PackageLookup;
 use super::SKILLS_NAMESPACE;
 use super::SkillToolAuthority;
 use super::SkillToolContext;
-use super::pagination_cursor;
 use super::parse_args;
 use super::parse_pagination_cursor;
 use super::serialized_len;
@@ -38,6 +39,7 @@ use super::skill_function_tool;
 use super::skill_json_output;
 use super::skill_tool_name;
 use super::validate_handle;
+use super::value_fingerprint;
 
 const TOOL_NAME: &str = "read";
 const MAX_INSTALLATION_METADATA_BYTES: usize = 1024;
@@ -99,6 +101,10 @@ impl ToolExecutor for ReadTool {
         skill_tool_name(TOOL_NAME)
     }
 
+    fn exposure(&self) -> ToolExposure {
+        self.context.exposure
+    }
+
     fn supports_parallel_tool_calls(&self) -> bool {
         true
     }
@@ -108,18 +114,30 @@ impl ToolExecutor for ReadTool {
         if step.host_reads.is_some() {
             return skill_function_tool::<ReadInstallationArgs, ReadResponse<ReadMetadata>>(
                 TOOL_NAME,
-                "Read a skill's instructions by passing its name as `package`. Cloud and executor skills also accept package IDs and aliases. To read a supporting file, also pass its relative path as `resource`.",
+                if self.context.short_descriptions {
+                    "Read SKILL.md by name, package ID or alias. Use relative resource paths for other files. If the package is not provided, use skills.list to find it."
+                } else {
+                    "Read a skill's instructions by passing its name as `package`. Cloud and executor skills also accept package IDs and aliases. To read a supporting file, also pass its relative path as `resource`."
+                },
             );
         }
         if !step.discovery_v2 {
             return skill_function_tool::<ReadArgs, ReadResponse<LegacyReadMetadata>>(
                 TOOL_NAME,
-                "Read one page from a skill. Pass its provided package directly; root aliases are resolved automatically. Omit resource to read SKILL.md; to read another file, use the same package and pass the file's complete skill:// identifier as resource. For executor-backed skills, skill_root is the skill's absolute directory in the executor filesystem and can be used to locate bundled scripts. If the package is not provided, use skills.list to find it. Pass next_cursor back as cursor to continue the same snapshot while it is cached; omit cursor to read again.",
+                if self.context.short_descriptions {
+                    "Read SKILL.md by package or alias. For other files, pass the full skill:// resource. If the package is not provided, use skills.list to find it."
+                } else {
+                    "Read one page from a skill. Pass its provided package directly; root aliases are resolved automatically. Omit resource to read SKILL.md; to read another file, use the same package and pass the file's complete skill:// identifier as resource. For executor-backed skills, skill_root is the skill's absolute directory in the executor filesystem and can be used to locate bundled scripts. If the package is not provided, use skills.list to find it. Pass next_cursor back as cursor to continue the same snapshot while it is cached; omit cursor to read again."
+                },
             );
         }
         skill_function_tool::<ReadInstallationArgs, ReadResponse<InstallationReadMetadata>>(
             TOOL_NAME,
-            "Read one page from a skill. Pass its provided package directly; root aliases are resolved automatically. Omit resource to read SKILL.md; to read another file, use the same package and pass the file's complete skill:// identifier as resource. Use source {kind: cloud} for Cloud or {kind: executor, environment_id: ...} for one environment. Omit source to read the first matching location. The installations list contains Cloud locators (package and resource, passed directly to skills.read) or executor locations (environment_id and skill_root, the absolute directory containing instructions and supporting files such as scripts). If installations_truncated is true, use skills.installations with the same package to retrieve all locations. If the package is not provided, use skills.list to find it. Pass next_cursor back as cursor with the same package, source, and resource to continue the same snapshot while it is cached; omit cursor to read again.",
+            if self.context.short_descriptions {
+                "Read SKILL.md by package or alias. For other files, pass the full skill:// resource. Use source to choose a location. If the package is not provided, use skills.list to find it."
+            } else {
+                "Read one page from a skill. Pass its provided package directly; root aliases are resolved automatically. Omit resource to read SKILL.md; to read another file, use the same package and pass the file's complete skill:// identifier as resource. Use source {kind: cloud} for Cloud or {kind: executor, environment_id: ...} for one environment. Omit source to read the first matching location. The installations list contains Cloud locators (package and resource, passed directly to skills.read) or executor locations (environment_id and skill_root, the absolute directory containing instructions and supporting files such as scripts). If installations_truncated is true, use skills.installations with the same package to retrieve all locations. If the package is not provided, use skills.list to find it. Pass next_cursor back as cursor with the same package, source, and resource to continue the same snapshot while it is cached; omit cursor to read again."
+            },
         )
     }
 
@@ -184,7 +202,7 @@ impl ToolExecutor for ReadTool {
 
                 let matches = self
                     .context
-                    .matching_packages(&args.package, step.host_reads.as_ref(), source.as_ref())
+                    .matching_packages(&args.package, PackageLookup::Read(source.as_ref()))
                     .inspect_err(|_| outcome = "ambiguous_name")?;
                 let (skill_entry, selected_source) = matches
                     .iter()
@@ -454,16 +472,14 @@ impl ToolExecutor for ReadTool {
                     &metadata,
                     start,
                     response_byte_budget,
-                    |offset| {
+                    || {
+                        let contents = result.contents.as_str();
                         if step.host_reads.is_some() {
-                            pagination_cursor(&(route, result.contents.as_str()), offset)
+                            value_fingerprint(&(route, contents))
                         } else if step.discovery_v2 {
-                            pagination_cursor(
-                                &(&source, &package, result.contents.as_str()),
-                                offset,
-                            )
+                            value_fingerprint(&(&source, &package, contents))
                         } else {
-                            pagination_cursor(result.contents.as_str(), offset)
+                            value_fingerprint(contents)
                         }
                     },
                 )
@@ -590,7 +606,7 @@ fn page_response(
     metadata: &ReadMetadata,
     start: usize,
     max_response_bytes: usize,
-    cursor_at: impl Fn(usize) -> String,
+    cursor_fingerprint: impl FnOnce() -> u64,
 ) -> Result<ReadResponse<ReadMetadata>, FunctionCallError> {
     let response = |end, next_cursor| ReadResponse {
         resource: resource.to_string(),
@@ -603,13 +619,14 @@ fn page_response(
         return Ok(complete);
     }
 
+    let fingerprint = cursor_fingerprint();
     let mut lower = start;
     let mut upper = contents.len();
     let mut best = None;
     while lower < upper {
         // Probe strictly above lower so a multibyte character cannot stall the search.
         let end = contents.ceil_char_boundary(lower.midpoint(upper).saturating_add(1));
-        let candidate = response(end, Some(cursor_at(end)));
+        let candidate = response(end, Some(format!("{fingerprint:016x}:{end}")));
         if serialized_len(&candidate)? <= max_response_bytes {
             lower = end;
             best = Some(candidate);

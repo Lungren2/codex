@@ -55,7 +55,7 @@ pub(super) fn preview_reader<'a>(
     }
     let opening = rows.preview(views.current_key()?)?;
     opening.update_history(opening.preview.as_ref()?.snapshot(), config, pager);
-    opening.items.is_some().then_some(&mut opening.reader)
+    (!opening.reader.dot_cells().is_empty()).then_some(&mut opening.reader)
 }
 
 impl CloudOpen {
@@ -166,6 +166,12 @@ impl App {
     }
 
     fn handle_cloud_open_event(&mut self, tui: &mut Tui, mut event: TuiEvent) -> Result<()> {
+        if let TuiEvent::Key(key) = &event
+            && key.kind == KeyEventKind::Release
+            && self.chat_widget.consume_view_transition_key_event(*key)
+        {
+            return Ok(());
+        }
         let Some(opening) = self.agents_overview.cloud_open.as_mut() else {
             return Ok(());
         };
@@ -213,6 +219,15 @@ impl App {
             return Ok(());
         }
         opening.update_history(snapshot, &self.config, &self.keymap.pager);
+        if tui.is_owned_screen() {
+            let view = self.thread_views.current();
+            opening.reader.set_presentation(
+                view.transcript_view.is_detailed(),
+                view.chat_widget.history_render_mode(),
+            );
+            let collapse = self.local_settings.tui.collapse_turn_details;
+            opening.reader.sync_cloud_preview(collapse);
+        }
         tui.screen_size_for_event(&event)?;
         // Feed only reader navigation. Enter, paste, and live conversation actions have no destination.
         match event {

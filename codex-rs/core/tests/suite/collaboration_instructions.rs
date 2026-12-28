@@ -77,9 +77,11 @@ fn model_with_collaboration_messages(
         managed_minimal_astra: false,
         apps: None,
         plugins: None,
+        async_compaction: None,
         content_filter_guidance: None,
         persistent_instructions: None,
         persistent_turn_budget: None,
+        persistent_cost_budget: None,
         tools: None,
         instructions_template: None,
         approvals: None,
@@ -90,6 +92,7 @@ fn model_with_collaboration_messages(
         token_budget: None,
         confirmation_policies: None,
         guardian_v2: None,
+        intelligent_ui_instructions: None,
     });
     model_messages.collaboration_modes = Some(CollaborationModeMessages {
         initial: None,
